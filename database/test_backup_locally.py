@@ -50,7 +50,7 @@ def test_backup_with_docker():
         "-e", "POSTGRES_PASSWORD=testpass",
         "-e", "POSTGRES_DB=intelliquiz",
         "-p", "5435:5432",
-        "postgres:18-alpine"
+        "postgres:16-alpine"
     ])
     
     assert success, f"Failed to start container: {output}"
@@ -180,6 +180,7 @@ def test_backup_with_docker():
     print("\n" + "=" * 70)
     print("✓ All local backup tests passed!")
     print("=" * 70)
+    return True
 
 
 if __name__ == "__main__":

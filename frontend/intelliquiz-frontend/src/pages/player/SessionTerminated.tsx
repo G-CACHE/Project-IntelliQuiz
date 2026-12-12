@@ -17,20 +17,22 @@ const SessionTerminated: React.FC<SessionTerminatedProps> = () => {
   const searchParams = new URLSearchParams(window.location.search);
   const reason = searchParams.get('reason') || 'You have been removed from the session.';
 
-  const session = getParticipantSession();
+  const [session] = useState(() => getParticipantSession());
+  const quizId = session?.quizId;
+  const teamId = session?.teamId;
   const { name: teamDisplayName, avatarId } = parseSmartName(session?.teamName);
   const [waitingForApproval, setWaitingForApproval] = useState(!!session);
   const [approved, setApproved] = useState(false);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  // Parse reason — handle both "Reason: X, Y" and old "Name is kicked... Reason: X. Contact..." formats
+  // Parse reason — handle "Reason: X, Y", legacy "Name is kicked... Reason: X. Contact...", and plain strings
   const parseReason = (raw: string): string[] => {
     // Strip smart name avatar part from anywhere in the string (e.g. "Name|avatar.png is kicked...")
     const cleaned = raw.replace(/\|[^\s|]+/g, '').trim();
 
     // New format: "Reason: Tab Switch, Misconduct"
     if (cleaned.startsWith('Reason:')) {
-      const text = cleaned.replace('Reason:', '').trim();
+      const text = cleaned.replace(/^Reason:\s*/i, '').trim();
       if (text === 'No specific reason provided') return [];
       return text.split(',').map(r => r.trim()).filter(Boolean);
     }
@@ -38,6 +40,14 @@ const SessionTerminated: React.FC<SessionTerminatedProps> = () => {
     const match = cleaned.match(/Reason:\s*([^.]+)/i);
     if (match) {
       return match[1].split(',').map(r => r.trim()).filter(Boolean);
+    }
+    // Plain reason string (ignore generic default messages)
+    if (
+      cleaned &&
+      cleaned !== 'You have been removed from the session.' &&
+      cleaned !== 'No specific reason provided'
+    ) {
+      return cleaned.split(',').map(r => r.trim()).filter(Boolean);
     }
     // Fallback: return empty so the generic "no specific reason" message shows
     return [];
@@ -47,13 +57,13 @@ const SessionTerminated: React.FC<SessionTerminatedProps> = () => {
 
   // Poll the access check endpoint so the participant knows the moment they're approved.
   useEffect(() => {
-    if (!session || !waitingForApproval) return;
+    if (!quizId || !teamId || !waitingForApproval) return;
 
     const check = async () => {
       try {
         const access = await accessApi.checkParticipantAccess(
-          session.quizId,
-          session.teamId,
+          quizId,
+          teamId,
           getOrCreateDeviceId(),
         );
         if (access.allowed) {
@@ -70,7 +80,7 @@ const SessionTerminated: React.FC<SessionTerminatedProps> = () => {
     return () => {
       if (pollRef.current) clearInterval(pollRef.current);
     };
-  }, [session, waitingForApproval]);
+  }, [quizId, teamId, waitingForApproval]);
 
   const handleReturnToHome = () => {
     clearSession();

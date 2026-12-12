@@ -20,11 +20,11 @@ public interface SpringScoreboardRepository extends JpaRepository<ScoreboardEntr
 
     Optional<ScoreboardEntry> findByTeamId(Long teamId);
 
-    @Modifying
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("UPDATE ScoreboardEntry s SET s.deleted = true WHERE s.teamId = :teamId")
     void deleteByTeamId(@Param("teamId") Long teamId);
 
-    @Modifying
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("UPDATE ScoreboardEntry s SET s.deleted = true WHERE s.quizId = :quizId")
     void deleteByQuizId(@Param("quizId") Long quizId);
 }

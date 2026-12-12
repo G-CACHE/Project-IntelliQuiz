@@ -146,9 +146,7 @@ export default function BackupsPage() {
   };
 
   const handleDownload = (backup: BackupRecord) => {
-    const baseUrl = import.meta.env.VITE_API_BASE_URL || '';
-    fetch(`${baseUrl}/api/backups/${backup.id}/download`, { credentials: 'include' })
-      .then((r) => r.blob())
+    backupsApi.download(backup.id)
       .then((blob) => {
         const url = window.URL.createObjectURL(blob);
         const a = document.createElement('a');

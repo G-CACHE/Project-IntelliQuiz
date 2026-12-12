@@ -22,13 +22,12 @@ import {
 } from 'react-icons/bi';
 import CustomSelect from '../../components/common/CustomSelect';
 import { Loader } from '../../components/common/Loader';
-import { quizzesApi, usersApi } from '../../services/api';
+import { quizzesApi, usersApi, type QuizAssignment } from '../../services/api';
 import './PermissionsPage.css';
 
 interface Permission { key: string; label: string; description: string; icon: React.ReactNode; color: string; }
 interface AdminUser { id: number; username: string; role: 'ADMIN' | 'SUPER_ADMIN'; }
 interface Quiz { id: number; title: string; status: string; }
-interface QuizAssignment { id: number; adminId: number; adminUsername: string; quizId: number; quizTitle: string; permissions: string[]; assignedAt: string; }
 
 const PERMISSIONS: Permission[] = [
   { key: 'CAN_VIEW_DETAILS', label: 'View Details', description: 'Read-only access to quiz configuration', icon: <BiSearch size={22} />, color: '#7a1733' },
@@ -56,14 +55,17 @@ export default function PermissionsPage() {
   useEffect(() => { if (userIdParam) { setSelectedUserId(userIdParam); void loadAssignments(Number(userIdParam)); } }, [userIdParam]);
 
   const selectedUser = useMemo(() => admins.find((admin) => String(admin.id) === selectedUserId) ?? null, [admins, selectedUserId]);
-  const selectedAssignments = useMemo(() => assignments.filter((assignment) => assignment.adminId === Number(selectedUserId)), [assignments, selectedUserId]);
+  const selectedAssignments = useMemo(() => (selectedUserId ? assignments : []), [assignments, selectedUserId]);
+
+  const resolveQuizTitle = (assignment: QuizAssignment) =>
+    assignment.quizTitle || quizzes.find((q) => q.id === assignment.quizId)?.title || `Quiz #${assignment.quizId}`;
 
   const loadBaseData = async () => {
     setLoading(true);
     setError(null);
     try {
       const [users, quizList] = await Promise.all([usersApi.getAll(), quizzesApi.getAll()]);
-      setAdmins(users.filter((user) => user.role === 'ADMIN'));
+      setAdmins(users.filter((user): user is AdminUser => user.role === 'ADMIN'));
       setQuizzes(quizList);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load permission data');
@@ -87,7 +89,7 @@ export default function PermissionsPage() {
 
   const openEditor = (assignment?: QuizAssignment) => {
     if (!selectedUser) return setError('Select an admin user first');
-    setFormData(assignment ? { adminId: assignment.adminId, quizId: assignment.quizId, permissions: [...assignment.permissions] } : { adminId: selectedUser.id, quizId: 0, permissions: [] });
+    setFormData(assignment ? { adminId: selectedUser.id, quizId: assignment.quizId, permissions: [...assignment.permissions] } : { adminId: selectedUser.id, quizId: 0, permissions: [] });
     setShowEditor(true);
   };
 
@@ -106,13 +108,14 @@ export default function PermissionsPage() {
   };
 
   const revokeAssignment = async () => {
-    if (!selectedAssignment) return;
+    if (!selectedAssignment || !selectedUserId) return;
+    const targetAdminId = Number(selectedUserId);
     setSaving(true);
     try {
-      await usersApi.revokePermissions(selectedAssignment.adminId, selectedAssignment.quizId);
+      await usersApi.revokePermissions(targetAdminId, selectedAssignment.quizId);
       setShowDeleteConfirm(false);
       setSelectedAssignment(null);
-      await loadAssignments(selectedAssignment.adminId);
+      await loadAssignments(targetAdminId);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to revoke access');
     } finally {
@@ -284,7 +287,7 @@ export default function PermissionsPage() {
           <tbody>
             {selectedAssignments.length > 0 ? selectedAssignments.map((assignment) => (
               <tr key={assignment.id}>
-                <td style={{ fontWeight: 600 }}>{assignment.quizTitle}</td>
+                <td style={{ fontWeight: 600 }}>{resolveQuizTitle(assignment)}</td>
                 <td>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                     {assignment.permissions.map((perm) => (
@@ -402,7 +405,7 @@ export default function PermissionsPage() {
                   <BiTrash size={26} />
                 </div>
                 <p style={{ color: '#374151', margin: '0 0 4px' }}>
-                  Revoke <strong style={{ color: '#111111' }}>{selectedAssignment.adminUsername}</strong>'s access to <strong style={{ color: '#111111' }}>{selectedAssignment.quizTitle}</strong>?
+                  Revoke <strong style={{ color: '#111111' }}>{selectedUser?.username ?? 'this admin'}</strong>'s access to <strong style={{ color: '#111111' }}>{resolveQuizTitle(selectedAssignment)}</strong>?
                 </p>
               </div>
             </div>

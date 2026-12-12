@@ -1,4 +1,4 @@
-# Rebuild IntelliQuiz with LAN Access Configuration
+﻿# Rebuild IntelliQuiz with LAN Access Configuration
 # This script rebuilds the frontend with new configuration and packages everything
 
 Write-Host "=== IntelliQuiz LAN Access Rebuild ===" -ForegroundColor Cyan
@@ -7,7 +7,7 @@ Write-Host ""
 # Step 1: Rebuild frontend image
 Write-Host "[1/4] Rebuilding frontend image with LAN configuration..." -ForegroundColor Yellow
 Set-Location frontend/intelliquiz-frontend
-docker build -t intelliquiz-frontend:latest .
+docker build -t localhost/intelliquiz-frontend:latest .
 if ($LASTEXITCODE -ne 0) {
     Write-Host "ERROR: Frontend build failed!" -ForegroundColor Red
     exit 1
@@ -25,22 +25,36 @@ if (!(Test-Path "images")) {
     New-Item -ItemType Directory -Path "images" | Out-Null
 }
 
+# Helper to compress a .tar file into a real .tar.gz (GZip) archive
+function Compress-GZip {
+    param([string]$SourcePath, [string]$DestinationPath)
+    $fileStream = [System.IO.File]::OpenRead($SourcePath)
+    $gzipStream = [System.IO.File]::Create($DestinationPath)
+    $gzip = New-Object System.IO.Compression.GZipStream($gzipStream, [System.IO.Compression.CompressionMode]::Compress)
+    try {
+        $fileStream.CopyTo($gzip)
+    } finally {
+        $gzip.Close()
+        $fileStream.Close()
+        $gzipStream.Close()
+    }
+}
+
 # Export frontend
 Write-Host "  Exporting frontend..."
-docker save intelliquiz-frontend:latest -o images/intelliquiz-frontend.tar
+docker save localhost/intelliquiz-frontend:latest -o images/intelliquiz-frontend.tar
 if ($LASTEXITCODE -ne 0) {
     Write-Host "ERROR: Frontend export failed!" -ForegroundColor Red
     exit 1
 }
-# Compress with PowerShell
-Compress-Archive -Path images/intelliquiz-frontend.tar -DestinationPath images/intelliquiz-frontend.tar.gz -Force
+Compress-GZip -SourcePath images/intelliquiz-frontend.tar -DestinationPath images/intelliquiz-frontend.tar.gz
 Remove-Item images/intelliquiz-frontend.tar
 
 # Export backend (if not already exported)
 if (!(Test-Path "images/intelliquiz-backend.tar.gz")) {
     Write-Host "  Exporting backend..."
     docker save danielvictorioso/intelliquiz-backend:latest -o images/intelliquiz-backend.tar
-    Compress-Archive -Path images/intelliquiz-backend.tar -DestinationPath images/intelliquiz-backend.tar.gz -Force
+    Compress-GZip -SourcePath images/intelliquiz-backend.tar -DestinationPath images/intelliquiz-backend.tar.gz
     Remove-Item images/intelliquiz-backend.tar
 }
 
@@ -48,7 +62,7 @@ if (!(Test-Path "images/intelliquiz-backend.tar.gz")) {
 if (!(Test-Path "images/intelliquiz-db.tar.gz")) {
     Write-Host "  Exporting database..."
     docker save danielvictorioso/intelliquiz-db:latest -o images/intelliquiz-db.tar
-    Compress-Archive -Path images/intelliquiz-db.tar -DestinationPath images/intelliquiz-db.tar.gz -Force
+    Compress-GZip -SourcePath images/intelliquiz-db.tar -DestinationPath images/intelliquiz-db.tar.gz
     Remove-Item images/intelliquiz-db.tar
 }
 

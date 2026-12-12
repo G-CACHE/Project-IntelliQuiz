@@ -10,6 +10,7 @@ import com.intelliquiz.api.auth.internal.infrastructure.config.JwtConfig;
 import com.intelliquiz.api.auth.internal.presentation.dto.request.LoginRequest;
 import com.intelliquiz.api.auth.internal.presentation.dto.response.AuthResponse;
 import com.intelliquiz.api.shared.dto.ErrorResponse;
+import com.intelliquiz.api.user.UserFacade;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -40,15 +41,18 @@ public class AuthController {
     private final RefreshTokenService refreshTokenService;
     private final JwtConfig jwtConfig;
     private final CookieService cookieService;
+    private final UserFacade userFacade;
 
     public AuthController(AuthenticationService authenticationService,
                           RefreshTokenService refreshTokenService,
                           JwtConfig jwtConfig,
-                          CookieService cookieService) {
+                          CookieService cookieService,
+                          UserFacade userFacade) {
         this.authenticationService = authenticationService;
         this.refreshTokenService = refreshTokenService;
         this.jwtConfig = jwtConfig;
         this.cookieService = cookieService;
+        this.userFacade = userFacade;
     }
 
     /**
@@ -112,24 +116,19 @@ public class AuthController {
         String rawRefreshToken = extractRefreshCookie(request)
                 .orElseThrow(() -> new AuthenticationFailedException("Missing refresh token"));
 
-        RefreshToken stored = refreshTokenService.validate(rawRefreshToken)
-                .orElseThrow(() -> new AuthenticationFailedException("Invalid or expired refresh token"));
+        // Atomically validate + revoke old token, reload current user from DB, and issue new refresh token
+        RefreshTokenService.RotationResult rotated = refreshTokenService.validateAndRotate(rawRefreshToken, userFacade);
 
-        // Issue new access token using data from the stored refresh token record
         String newAccessToken = jwtConfig.generateTokenForRefresh(
-                stored.getUsername(), stored.getRole(), stored.getUserId());
-
-        // Rotate refresh token (revoke old, issue new)
-        String newRefreshToken = refreshTokenService.rotate(
-                rawRefreshToken, stored.getUserId(), stored.getUsername(), stored.getRole());
+                rotated.username(), rotated.role().name(), rotated.userId());
 
         HttpHeaders headers = new HttpHeaders();
         headers.add(HttpHeaders.SET_COOKIE, cookieService.createAccessCookie(newAccessToken).toString());
-        headers.add(HttpHeaders.SET_COOKIE, cookieService.createRefreshCookie(newRefreshToken).toString());
+        headers.add(HttpHeaders.SET_COOKIE, cookieService.createRefreshCookie(rotated.newRefreshToken()).toString());
 
         return ResponseEntity.ok()
                 .headers(headers)
-                .body(new AuthResponse(stored.getUsername(), com.intelliquiz.api.shared.enums.SystemRole.valueOf(stored.getRole())));
+                .body(new AuthResponse(rotated.username(), rotated.role()));
     }
 
     /**

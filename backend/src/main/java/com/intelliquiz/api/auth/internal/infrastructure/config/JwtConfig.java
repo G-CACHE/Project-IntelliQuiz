@@ -3,6 +3,7 @@ package com.intelliquiz.api.auth.internal.infrastructure.config;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
+import jakarta.annotation.PostConstruct;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -19,11 +20,20 @@ import java.util.function.Function;
 @Component
 public class JwtConfig {
 
+    private static final int MIN_SECRET_BYTES = 32;
+
     @Value("${jwt.secret}")
     private String secret;
 
     @Value("${jwt.expiration:1800000}")
     private long expiration; // Default 30 minutes in milliseconds
+
+    @PostConstruct
+    void validateSecret() {
+        if (secret == null || secret.getBytes(StandardCharsets.UTF_8).length < MIN_SECRET_BYTES) {
+            throw new IllegalStateException("jwt.secret must be at least " + MIN_SECRET_BYTES + " bytes (256 bits) for HMAC-SHA256");
+        }
+    }
 
     /**
      * Generates a JWT token for the given username, role, and user ID.

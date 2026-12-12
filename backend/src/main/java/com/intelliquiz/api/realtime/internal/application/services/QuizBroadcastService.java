@@ -61,6 +61,17 @@ public class QuizBroadcastService {
         logger.debug("Sent game state snapshot {} to quiz {}", stateMessage.state(), quizId);
     }
 
+    /**
+     * Broadcasts an arbitrary payload to all connected clients in a quiz via SSE.
+     */
+    public void broadcastCustomMessage(Long quizId, Object message) {
+        if (quizId == null || message == null) {
+            return;
+        }
+        SSEEvent event = SSEEvent.create(SSEEvent.EventType.GAME_STATE, message);
+        sseRegistry.broadcast(String.valueOf(quizId), event);
+    }
+
     // ==================== Buffer/Timer Broadcasts ====================
 
     /**

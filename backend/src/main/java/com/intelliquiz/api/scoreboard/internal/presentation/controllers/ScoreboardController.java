@@ -1,9 +1,12 @@
 package com.intelliquiz.api.scoreboard.internal.presentation.controllers;
 
+import com.intelliquiz.api.quiz.QuizFacade;
 import com.intelliquiz.api.scoreboard.internal.application.query.ScoreboardQueryService;
 import com.intelliquiz.api.scoreboard.internal.domain.entities.ScoreboardEntry;
 import com.intelliquiz.api.scoreboard.internal.presentation.dto.response.ScoreboardResponse;
 import com.intelliquiz.api.shared.dto.ErrorResponse;
+import com.intelliquiz.api.shared.enums.SystemRole;
+import com.intelliquiz.api.shared.security.SecurityUtils;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -14,6 +17,7 @@ import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -29,9 +33,11 @@ import java.util.List;
 public class ScoreboardController {
 
     private final ScoreboardQueryService queryService;
+    private final QuizFacade quizFacade;
 
-    public ScoreboardController(ScoreboardQueryService queryService) {
+    public ScoreboardController(ScoreboardQueryService queryService, QuizFacade quizFacade) {
         this.queryService = queryService;
+        this.quizFacade = quizFacade;
     }
 
     /**
@@ -39,7 +45,7 @@ public class ScoreboardController {
      * Teams are sorted by score descending, with ties handled by same rank.
      */
     @GetMapping
-    @PreAuthorize("hasAnyRole('ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN')")
     @Operation(
             summary = "Get quiz scoreboard",
             description = "Retrieves the scoreboard for a quiz with team rankings. Teams are sorted by score in descending order, with ties receiving the same rank."
@@ -63,7 +69,11 @@ public class ScoreboardController {
     })
     public ResponseEntity<ScoreboardResponse> getScoreboard(
             @Parameter(description = "Unique identifier of the quiz", required = true)
-            @PathVariable Long quizId) {
+            @PathVariable Long quizId,
+            Authentication auth) {
+        Long userId = SecurityUtils.extractUserId(auth);
+        SystemRole role = SecurityUtils.extractRole(auth);
+        quizFacade.verifyQuizAccess(quizId, userId, role);
         List<ScoreboardEntry> entries = queryService.getScoreboard(quizId);
 
         List<ScoreboardResponse.ScoreboardEntry> responseEntries = entries.stream()

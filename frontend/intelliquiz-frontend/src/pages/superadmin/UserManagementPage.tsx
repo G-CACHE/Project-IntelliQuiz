@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { User, Plus, Edit2, Trash2, Lock } from 'lucide-react';
 import { Button } from '../../components/common/Button';
 import CustomSelect from '../../components/common/CustomSelect';
@@ -10,16 +11,17 @@ interface AdminUser {
   id: number;
   username: string;
   role: 'ADMIN' | 'SUPER_ADMIN';
-  createdAt: string;
+  createdAt?: string;
 }
 
-interface CreateUserRequest {
+interface UserFormData {
   username: string;
   password: string;
-  role: 'ADMIN';
+  role: 'ADMIN' | 'SUPER_ADMIN';
 }
 
 export default function UserManagementPage() {
+  const navigate = useNavigate();
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -27,7 +29,7 @@ export default function UserManagementPage() {
   const [showEditModal, setShowEditModal] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [selectedUser, setSelectedUser] = useState<AdminUser | null>(null);
-  const [formData, setFormData] = useState<CreateUserRequest>({
+  const [formData, setFormData] = useState<UserFormData>({
     username: '',
     password: '',
     role: 'ADMIN',
@@ -65,7 +67,11 @@ export default function UserManagementPage() {
         method: 'POST',
         credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(formData),
+        body: JSON.stringify({
+          username: formData.username,
+          password: formData.password,
+          role: 'ADMIN',
+        }),
       });
 
       if (!response.ok) throw new Error('Failed to create user');
@@ -187,7 +193,9 @@ export default function UserManagementPage() {
                   </span>
                 </td>
                 <td className="px-6 py-4 text-sm text-gray-500">
-                  {new Date(user.createdAt).toLocaleDateString()}
+                  {user.createdAt && !Number.isNaN(new Date(user.createdAt).getTime())
+                    ? new Date(user.createdAt).toLocaleDateString()
+                    : '—'}
                 </td>
                 <td className="px-6 py-4 text-sm space-x-2">
                   <button
@@ -205,6 +213,7 @@ export default function UserManagementPage() {
                     <Trash2 className="w-4 h-4" />
                   </button>
                   <button
+                    onClick={() => navigate(`/superadmin/permissions?userId=${user.id}`)}
                     className="p-2 text-amber-600 hover:bg-amber-50 rounded"
                     title="Manage permissions"
                   >

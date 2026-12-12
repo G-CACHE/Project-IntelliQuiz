@@ -1,6 +1,7 @@
 package com.intelliquiz.api.quiz.internal.presentation.controllers;
 
 import com.intelliquiz.api.quiz.internal.application.services.QuestionBankService;
+import com.intelliquiz.api.quiz.internal.application.services.QuizManagementService;
 import com.intelliquiz.api.quiz.internal.domain.entities.Question;
 import com.intelliquiz.api.quiz.internal.domain.entities.QuestionBankItem;
 import com.intelliquiz.api.quiz.internal.presentation.dto.request.AttachFromBankRequest;
@@ -35,15 +36,18 @@ import java.util.List;
  */
 @RestController
 @RequestMapping("/api")
-@PreAuthorize("hasAnyRole('ADMIN')")
+@PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN')")
 @Tag(name = "Question Bank", description = "Personal question bank management for admins. Requires JWT authentication.")
 @SecurityRequirement(name = "bearerAuth")
 public class QuestionBankController {
 
     private final QuestionBankService questionBankService;
+    private final QuizManagementService quizManagementService;
 
-    public QuestionBankController(QuestionBankService questionBankService) {
+    public QuestionBankController(QuestionBankService questionBankService,
+                                  QuizManagementService quizManagementService) {
         this.questionBankService = questionBankService;
+        this.quizManagementService = quizManagementService;
     }
 
     /**
@@ -224,6 +228,8 @@ public class QuestionBankController {
             @PathVariable Long quizId,
             Authentication auth) {
         Long userId = SecurityUtils.extractUserId(auth);
+        SystemRole role = SecurityUtils.extractRole(auth);
+        quizManagementService.verifyQuizAccess(quizId, userId, role);
         List<QuestionBankItem> harvested = questionBankService.harvestInstantQuestions(quizId, userId);
         List<QuestionBankItemResponse> responses = harvested.stream()
                 .map(QuestionBankItemResponse::from)

@@ -43,6 +43,7 @@ public class CorsConfig {
                 "Authorization",
                 "Content-Type",
                 "X-Requested-With",
+                "X-Proctor-Pin",
                 "Accept",
                 "Origin",
                 "Access-Control-Request-Method",

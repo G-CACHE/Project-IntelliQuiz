@@ -9,7 +9,7 @@ import {
   Database,
 } from 'lucide-react';
 import '../../styles/superadmin.css';
-import { authApi, currentUserApi } from '../../services/api';
+import { ApiError, authApi, currentUserApi } from '../../services/api';
 import { useAuth } from '../../contexts/AuthContext';
 
 interface NavItem {
@@ -38,9 +38,21 @@ export default function SuperAdminLayout() {
     const verifySessionAndRole = async () => {
       setLoading(true);
       try {
-        const me = await currentUserApi.getMe();
+        let me;
+        try {
+          me = await currentUserApi.getMe();
+        } catch (err) {
+          const isUnauthorized =
+            (err instanceof ApiError && (err.status === 401 || err.status === 403)) ||
+            (err instanceof Error && (err.message.includes('HTTP 401') || err.message.includes('HTTP 403')));
+          if (!isUnauthorized) throw err;
+          await authApi.refresh();
+          me = await currentUserApi.getMe();
+        }
+
         localStorage.setItem('username', me.username);
         localStorage.setItem('role', me.role);
+        localStorage.setItem('userId', String(me.id));
         setUsername(me.username);
 
         if (me.role !== 'SUPER_ADMIN') {

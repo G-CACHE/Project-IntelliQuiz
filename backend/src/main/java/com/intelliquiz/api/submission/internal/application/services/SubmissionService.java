@@ -13,6 +13,7 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
@@ -63,6 +64,7 @@ public class SubmissionService {
             // Update existing submission (answer change allowed)
             Submission submission = existingSubmission.get();
             submission.setSubmittedAnswer(normalizedAnswer);
+            submission.setSubmittedAt(LocalDateTime.now());
             submission.setGraded(false);
             submission.setCorrect(false);
             submission.setAwardedPoints(0);

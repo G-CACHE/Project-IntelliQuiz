@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { accessApi, violationApi, type ViolationLogRecord, type ViolationNotification } from '../../services/api';
+import { accessApi, getProctorHeaders, violationApi, type ViolationLogRecord } from '../../services/api';
 import { getOrCreateDeviceId } from '../../services/deviceId';
 import { clearSession, getProctorSession, saveProctorSession } from '../../services/sessionStorage';
 import { useSSE } from '../../hooks/useSSE';
@@ -78,7 +78,10 @@ const ProctorDashboard: React.FC = () => {
   const refreshLockStatus = useCallback(async () => {
     if (!session?.quizId) return;
     try {
-      const response = await fetch(`/api/quiz/${session.quizId}/lock-status`, { credentials: 'include' });
+      const response = await fetch(`/api/quiz/${session.quizId}/lock-status`, {
+        headers: getProctorHeaders(session.proctorPin),
+        credentials: 'include',
+      });
       const payload = await response.json() as LockStatusResponse;
       if (!response.ok) {
         throw new Error('Unable to load lock status');
@@ -88,7 +91,7 @@ const ProctorDashboard: React.FC = () => {
     } catch (err) {
       setLockError(err instanceof Error ? err.message : 'Unable to load lock status');
     }
-  }, [session?.quizId]);
+  }, [session?.proctorPin, session?.quizId]);
 
   const refreshViolationHistory = useCallback(async () => {
     if (!session?.quizId) return;
@@ -112,6 +115,7 @@ const ProctorDashboard: React.FC = () => {
       const endpoint = lockState.isLocked ? 'unlock' : 'lock';
       const response = await fetch(`/api/quiz/${session.quizId}/${endpoint}`, {
         method: 'POST',
+        headers: getProctorHeaders(session.proctorPin),
         credentials: 'include',
       });
       const payload = await response.json() as { message?: string };
@@ -124,10 +128,22 @@ const ProctorDashboard: React.FC = () => {
     } finally {
       setLockLoading(false);
     }
-  }, [lockState.isLocked, refreshLockStatus, session?.quizId]);
+  }, [lockState.isLocked, refreshLockStatus, session?.proctorPin, session?.quizId]);
 
   useEffect(() => {
-    if (!session?.proctorPin) {
+    if (!session) {
+      navigate('/');
+    }
+  }, [session, navigate]);
+
+  useEffect(() => {
+    if (!session) {
+      return;
+    }
+
+    if (!session.proctorPin) {
+      setAccessChecking(false);
+      void Promise.all([refreshLockStatus(), refreshViolationHistory(), refreshProctorSnapshot()]);
       return;
     }
 
@@ -184,7 +200,7 @@ const ProctorDashboard: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [navigate, refreshLockStatus, refreshProctorSnapshot, refreshViolationHistory, session?.proctorPin]);
+  }, [navigate, refreshLockStatus, refreshProctorSnapshot, refreshViolationHistory, session]);
 
   useEffect(() => {
     if (!session?.quizId || accessChecking) {
@@ -195,7 +211,7 @@ const ProctorDashboard: React.FC = () => {
 
   const teamViolationCounts = useMemo(() => {
     const counts: Record<number, { teamName: string; count: number; lastType: string }> = {};
-    violations.forEach((v: ViolationNotification) => {
+    violations.forEach((v) => {
       counts[v.teamId] = {
         teamName: parseSmartName(v.teamName).name,
         count: v.totalCount,
@@ -207,7 +223,7 @@ const ProctorDashboard: React.FC = () => {
 
   const submittedTeamIds = useMemo(() => {
     const ids = new Set<number>();
-    submissions.forEach((s: any) => {
+    submissions.forEach((s) => {
       const id = Number(s?.teamId ?? s?.id ?? s?.payload);
       if (Number.isFinite(id) && id > 0) {
         ids.add(id);
@@ -232,19 +248,19 @@ const ProctorDashboard: React.FC = () => {
     setAutoKickThreshold(autoKickThreshold);
   }, [autoKickThreshold, setAutoKickThreshold]);
 
-  const handleKick = useCallback((teamId: number, teamName: string) => {
+  const handleKick = useCallback(async (teamId: number) => {
     const reasonText = kickReasons.length > 0
       ? kickReasons.join(', ')
       : 'No specific reason provided';
-    kickTeam(teamId, `${teamName}: ${reasonText}`);
-    void refreshProctorSnapshot();
     setShowKickConfirm(null);
     setKickReasons([]);
+    await kickTeam(teamId, `Reason: ${reasonText}`);
+    await refreshProctorSnapshot();
   }, [kickTeam, kickReasons, refreshProctorSnapshot]);
 
-  const handleApproveReentry = useCallback((teamId: number) => {
-    approveReentry(teamId);
-    void refreshProctorSnapshot();
+  const handleApproveReentry = useCallback(async (teamId: number) => {
+    await approveReentry(teamId);
+    await refreshProctorSnapshot();
   }, [approveReentry, refreshProctorSnapshot]);
 
   const handleResetDevice = useCallback(async (teamId: number) => {
@@ -263,7 +279,6 @@ const ProctorDashboard: React.FC = () => {
   const backLabel = gameState === 'LOBBY' ? 'Back to Lobby' : 'Back to Game';
 
   if (!session) {
-    navigate('/');
     return null;
   }
 
@@ -447,15 +462,18 @@ const ProctorDashboard: React.FC = () => {
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 12, marginTop: 16 }}>
                   {kickedTeams.map((team) => {
                     const { name: cleanName, avatarId } = parseSmartName(team.name);
-                    // Parse reason — handle both "Reason: X, Y" and old "Name is kicked... Reason: X. Contact..." formats
+                    // Parse reason — handle "Reason: X, Y", legacy "Name is kicked... Reason: X. Contact...", and plain strings
                     // Strip smart name avatar part first (e.g. "Name|avatar.png is kicked...")
                     let reasonText = (team.reason || '').replace(/\|[^\s|]+/g, '').trim();
                     if (reasonText.startsWith('Reason:')) {
-                      reasonText = reasonText.replace('Reason:', '').trim();
+                      reasonText = reasonText.replace(/^Reason:\s*/i, '').trim();
                     } else {
                       const match = reasonText.match(/Reason:\s*([^.]+)/i);
-                      if (match) reasonText = match[1].trim();
-                      else reasonText = 'Removed by proctor';
+                      if (match) {
+                        reasonText = match[1].trim();
+                      } else if (!reasonText) {
+                        reasonText = 'Removed by proctor';
+                      }
                     }
                     return (
                       <div key={team.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, padding: '14px 16px', borderRadius: 12, background: '#fff1f2', border: '1px solid #ffe4e6' }}>
@@ -577,7 +595,7 @@ const ProctorDashboard: React.FC = () => {
             </div>
             <div className="proctor-modal-footer">
               <button onClick={() => { setShowKickConfirm(null); setKickReasons([]); }} className="proctor-btn proctor-btn-secondary">Cancel</button>
-              <button onClick={() => handleKick(showKickConfirm.teamId, showKickConfirm.teamName)} className="proctor-btn proctor-btn-danger">Kick Team</button>
+              <button onClick={() => void handleKick(showKickConfirm.teamId)} className="proctor-btn proctor-btn-danger">Kick Team</button>
             </div>
           </div>
         </div>

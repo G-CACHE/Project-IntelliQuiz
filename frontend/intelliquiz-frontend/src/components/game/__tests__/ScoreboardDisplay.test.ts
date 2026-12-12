@@ -31,14 +31,10 @@ const processRankings = (rankings: RankingEntry[]): ProcessedRanking[] => {
   // Calculate ranks with ties
   let currentRank = 1;
   let previousScore: number | null = null;
-  let sameRankCount = 0;
   
   return sorted.map((entry, index) => {
     if (previousScore !== null && entry.score < previousScore) {
       currentRank = index + 1;
-      sameRankCount = 0;
-    } else if (previousScore !== null && entry.score === previousScore) {
-      sameRankCount++;
     }
     
     previousScore = entry.score;

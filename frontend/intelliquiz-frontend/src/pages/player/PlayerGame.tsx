@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { CheckCircle2, CircleX, AlarmClock, ListChecks, PauseCircle } from 'lucide-react';
 import { useSSE } from '../../hooks/useSSE';
@@ -106,6 +106,7 @@ const PlayerGame: React.FC = () => {
   const [reviewError, setReviewError] = useState<string | null>(null);
   const [questionReview, setQuestionReview] = useState<ParticipantQuestionResult[]>([]);
   const [showRoundAnnouncement, setShowRoundAnnouncement] = useState(false);
+  const identAutosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Get session data
   const [session] = useState(() => {
@@ -178,6 +179,16 @@ const PlayerGame: React.FC = () => {
     }
   }, [getEarlySubmitKey]);
 
+  // Clear pending identification autosave timer on unmount or question change
+  useEffect(() => {
+    return () => {
+      if (identAutosaveTimerRef.current) {
+        clearTimeout(identAutosaveTimerRef.current);
+        identAutosaveTimerRef.current = null;
+      }
+    };
+  }, [currentQuestion?.id]);
+
   // Reset state when question changes
   useEffect(() => {
     if (questionNumber !== lastQuestionNumber) {
@@ -237,20 +248,16 @@ const PlayerGame: React.FC = () => {
   // Use server-graded reveal result so correctness matches persisted score.
   useEffect(() => {
     if (gameState === 'ANSWER_REVEAL' && currentQuestion?.correctAnswer) {
-      if (currentQuestion.type === 'IDENTIFICATION') {
+      const myResult = rankings.find((r) => r.teamId === session?.teamId);
+      if (myResult && typeof myResult.isCorrect === 'boolean') {
+        setIsCorrect(myResult.isCorrect);
+      } else if (currentQuestion.type === 'IDENTIFICATION' || !submitted) {
         setIsCorrect(null);
-      } else {
-        const myResult = rankings.find((r: any) => r.teamId === session?.teamId);
-        if (myResult && typeof myResult.isCorrect === 'boolean') {
-          setIsCorrect(myResult.isCorrect);
-        } else if (!submitted) {
-          setIsCorrect(null); // No answer submitted
-        }
       }
     }
   }, [gameState, currentQuestion?.correctAnswer, currentQuestion?.type, rankings, session?.teamId, submitted]);
 
-  const myRevealResult = rankings.find((r: any) => r.teamId === session?.teamId);
+  const myRevealResult = rankings.find((r) => r.teamId === session?.teamId);
   const revealPoints = typeof myRevealResult?.pointsEarned === 'number'
     ? myRevealResult.pointsEarned
     : (isCorrect ? currentQuestion?.points ?? 0 : 0);
@@ -307,24 +314,53 @@ const PlayerGame: React.FC = () => {
         return next;
       });
 
-      // Class mode autosaves immediately while timer is running.
-      submitAnswer({
-        teamId: session.teamId,
-        questionId,
-        selectedOption: option,
-      });
+      // Class mode autosaves while timer is running (debounced for identification typing).
+      if (currentQuestion.type === 'IDENTIFICATION') {
+        if (identAutosaveTimerRef.current) {
+          clearTimeout(identAutosaveTimerRef.current);
+        }
+        identAutosaveTimerRef.current = setTimeout(() => {
+          identAutosaveTimerRef.current = null;
+          void submitAnswer({
+            teamId: session.teamId,
+            questionId,
+            selectedOption: option,
+          });
+        }, 400);
+      } else {
+        submitAnswer({
+          teamId: session.teamId,
+          questionId,
+          selectedOption: option,
+        });
+      }
       return;
     }
 
     if (!submitted) {
-      // Tournament mode: persist updates immediately (including identification typing).
+      // Tournament mode: persist updates (debounced for identification typing to avoid per-keystroke POSTs).
       setSelectedOption(option);
       if (currentQuestion && session && timeRemaining > 0) {
-        void submitAnswer({
-          teamId: session.teamId,
-          questionId: Number(currentQuestion.id),
-          selectedOption: option,
-        });
+        const questionId = Number(currentQuestion.id);
+        if (currentQuestion.type === 'IDENTIFICATION') {
+          if (identAutosaveTimerRef.current) {
+            clearTimeout(identAutosaveTimerRef.current);
+          }
+          identAutosaveTimerRef.current = setTimeout(() => {
+            identAutosaveTimerRef.current = null;
+            void submitAnswer({
+              teamId: session.teamId,
+              questionId,
+              selectedOption: option,
+            });
+          }, 400);
+        } else {
+          void submitAnswer({
+            teamId: session.teamId,
+            questionId,
+            selectedOption: option,
+          });
+        }
       }
     }
   }, [submitted, gameState, earlySubmittedQuiz, canNavigate, currentQuestion, session, timeRemaining, submitAnswer, questionNumber]);
@@ -578,7 +614,7 @@ const PlayerGame: React.FC = () => {
           )}
 
           {/* ANSWER_REVEAL State */}
-          {(gameState === 'REVEAL' || gameState === 'ANSWER_REVEAL') && currentQuestion && (
+          {gameState === 'ANSWER_REVEAL' && currentQuestion && (
             <div>
               {/* Result Banner */}
               <div className={`participant-result-banner ${

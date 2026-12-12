@@ -63,46 +63,18 @@ const HostGame: React.FC = () => {
   );
   const isClassMode = participantNavigationEnabled;
 
+  const [showRoundAnnouncement, setShowRoundAnnouncement] = useState(false);
+  const [startingRound, setStartingRound] = useState(false);
+  const [isMuted, setIsMuted] = useState(false);
+  const hasFiredFinalConfettiRef = useRef(false);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+
   // Redirect to login if no session
   useEffect(() => {
     if (!session) {
       navigate('/');
     }
   }, [session, navigate]);
-
-  if (!session) return null;
-
-  // Command handlers
-  const handlePause = () => sendCommand({ type: 'PAUSE' });
-  const handleResume = () => sendCommand({ type: 'RESUME' });
-  const handleViewLeaderboard = () => sendCommand({ type: 'VIEW_LEADERBOARD' });
-  const handleNextQuestion = () => sendCommand({ type: 'NEXT_QUESTION' });
-  const handleEndQuiz = () => sendCommand({ type: 'END_QUIZ' });
-  const handleOpenProctorMonitor = () => {
-    // When the quiz is finished, the proctor dashboard redirects to /host/game anyway.
-    // Open /host/game directly so the new tab lands on the final results view.
-    if (gameState === 'FINAL_RESULTS') {
-      const params = new URLSearchParams();
-      if (session?.quizId) params.set('quizId', String(session.quizId));
-      if (session?.proctorPin) params.set('pin', session.proctorPin);
-      window.open(`/host/game?${params.toString()}`, '_blank', 'noopener,noreferrer');
-      return;
-    }
-    const params = new URLSearchParams();
-    if (session?.quizId) params.set('quizId', String(session.quizId));
-    if (session?.proctorPin) params.set('pin', session.proctorPin);
-    window.open(`/proctor/dashboard?${params.toString()}`, '_blank', 'noopener,noreferrer');
-  };
-  const handleExitHome = () => {
-    clearSession();
-    navigate('/');
-  };
-  
-  const [showRoundAnnouncement, setShowRoundAnnouncement] = useState(false);
-  const [startingRound, setStartingRound] = useState(false);
-  const [isMuted, setIsMuted] = useState(false);
-  const hasFiredFinalConfettiRef = useRef(false);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
 
   // Audio Synchronization Logic
   useEffect(() => {
@@ -115,6 +87,7 @@ const HostGame: React.FC = () => {
       audio.pause();
       audioRef.current = null;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -151,16 +124,6 @@ const HostGame: React.FC = () => {
     handleAudio();
   }, [gameState]);
 
-  const handleStartRoundFromModal = async () => {
-    if (startingRound || gameState !== 'BUFFER') return;
-    setStartingRound(true);
-    try {
-      await sendCommand({ type: 'NEXT_QUESTION' });
-    } finally {
-      setStartingRound(false);
-    }
-  };
-  
   // Show round announcement when BUFFER state is received
   useEffect(() => {
     if (gameState === 'BUFFER' && currentRound) {
@@ -175,18 +138,61 @@ const HostGame: React.FC = () => {
     if (gameState !== 'FINAL_RESULTS' || hasFiredFinalConfettiRef.current) return;
     hasFiredFinalConfettiRef.current = true;
   }, [gameState]);
+
+  if (!session) return null;
+
+  // Command handlers
+  const handlePause = () => sendCommand({ type: 'PAUSE' });
+  const handleResume = () => sendCommand({ type: 'RESUME' });
+  const handleViewLeaderboard = () => sendCommand({ type: 'VIEW_LEADERBOARD' });
+  const handleNextQuestion = () => sendCommand({ type: 'NEXT_QUESTION' });
+  const handleEndQuiz = () => sendCommand({ type: 'END_QUIZ' });
+  const handleOpenProctorMonitor = () => {
+    // When the quiz is finished, the proctor dashboard redirects to /host/game anyway.
+    // Open /host/game directly so the new tab lands on the final results view.
+    if (gameState === 'FINAL_RESULTS') {
+      const params = new URLSearchParams();
+      if (session?.quizId) params.set('quizId', String(session.quizId));
+      if (session?.proctorPin) params.set('pin', session.proctorPin);
+      window.open(`/host/game?${params.toString()}`, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    const params = new URLSearchParams();
+    if (session?.quizId) params.set('quizId', String(session.quizId));
+    if (session?.proctorPin) params.set('pin', session.proctorPin);
+    window.open(`/proctor/dashboard?${params.toString()}`, '_blank', 'noopener,noreferrer');
+  };
+  const handleExitHome = () => {
+    clearSession();
+    navigate('/');
+  };
+
+  const handleStartRoundFromModal = async () => {
+    if (startingRound || gameState !== 'BUFFER') return;
+    setStartingRound(true);
+    try {
+      await sendCommand({ type: 'NEXT_QUESTION' });
+    } finally {
+      setStartingRound(false);
+    }
+  };
   
   const isLastQuestion = totalQuestions > 0 && questionNumber >= totalQuestions;
   const gamePhaseLabel = gameState.replace(/_/g, ' ');
   const submittedTeamsCount = new Set(
     submissions
-      .map((s) => Number((s as any)?.teamId ?? (s as any)?.id))
+      .map((s) => Number(s?.teamId ?? s?.id))
       .filter((id) => Number.isFinite(id) && id > 0)
   ).size;
 
   // Render control buttons based on game state
   const renderControls = () => {
-    if (isClassMode && timeRemaining <= 0 && gameState !== 'BUFFER' && gameState !== 'LOBBY') {
+    if (
+      isClassMode &&
+      (gameState === 'FINAL_RESULTS' || (timerTotalTime > 0 && timeRemaining <= 0)) &&
+      gameState !== 'BUFFER' &&
+      gameState !== 'LOBBY'
+    ) {
       return (
         <button
           onClick={handleExitHome}
@@ -499,7 +505,7 @@ const HostGame: React.FC = () => {
                 questionNumber={questionNumber}
                 totalQuestions={totalQuestions}
                 correctAnswer={currentQuestion.correctAnswer}
-                showCorrectAnswer={gameState === 'ANSWER_REVEAL'}
+                showCorrectAnswer={gameState === 'REVEAL' || gameState === 'ANSWER_REVEAL'}
                 disabled={true}
               />
               

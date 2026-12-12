@@ -7,6 +7,7 @@ import org.springframework.stereotype.Service;
 
 import java.util.Map;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 /**
@@ -68,13 +69,13 @@ public class QuizTimerService {
                     }
                 }
             } else {
-                // Update and broadcast
-                timers.put(quizId, current.withRemaining(remaining));
+                // Update and broadcast atomically so paused/stopped state is not overwritten
+                timers.computeIfPresent(quizId, (k, existing) -> existing.isPaused() ? existing : existing.withRemaining(remaining));
                 broadcastService.broadcastBufferTick(quizId, remaining, roundName);
             }
         }, 1, 1, TimeUnit.SECONDS);
         
-        timers.put(quizId, state.withFuture(future));
+        timers.computeIfPresent(quizId, (k, existing) -> existing.withFuture(future));
         logger.info("Started buffer countdown for quiz {} ({} seconds)", quizId, durationSeconds);
     }
 
@@ -126,13 +127,13 @@ public class QuizTimerService {
                     }
                 }
             } else {
-                // Update and broadcast
-                timers.put(quizId, current.withRemaining(remaining));
+                // Update and broadcast atomically
+                timers.computeIfPresent(quizId, (k, existing) -> existing.isPaused() ? existing : existing.withRemaining(remaining));
                 broadcastService.broadcastTimerTick(quizId, remaining, current.totalSeconds());
             }
         }, 1, 1, TimeUnit.SECONDS);
         
-        timers.put(quizId, state.withFuture(future));
+        timers.computeIfPresent(quizId, (k, existing) -> existing.withFuture(future));
         logger.info("Started question timer for quiz {} question {} ({} seconds)", quizId, questionId, durationSeconds);
     }
 
@@ -151,16 +152,21 @@ public class QuizTimerService {
      * Pauses the timer for a quiz (e.g., when host disconnects).
      */
     public void pauseTimer(Long quizId) {
-        TimerState state = timers.get(quizId);
-        if (state != null && state.isActive() && !state.isPaused()) {
-            // Cancel the scheduled task but keep the state
-            if (state.future() != null) {
-                state.future().cancel(false);
+        AtomicBoolean didPause = new AtomicBoolean(false);
+        TimerState pausedState = timers.computeIfPresent(quizId, (k, state) -> {
+            if (state.isActive() && !state.isPaused()) {
+                if (state.future() != null) {
+                    state.future().cancel(false);
+                }
+                didPause.set(true);
+                return state.paused();
             }
-            timers.put(quizId, state.paused());
-            broadcastService.broadcastTimerPaused(quizId, state.remainingSeconds(), state.totalSeconds());
+            return state;
+        });
+        if (didPause.get() && pausedState != null) {
+            broadcastService.broadcastTimerPaused(quizId, pausedState.remainingSeconds(), pausedState.totalSeconds());
             broadcastService.broadcastGameState(quizId, GameStateMessage.paused(quizId, "Timer paused"));
-            logger.info("Paused timer for quiz {} at {} seconds", quizId, state.remainingSeconds());
+            logger.info("Paused timer for quiz {} at {} seconds", quizId, pausedState.remainingSeconds());
         }
     }
 
@@ -170,14 +176,17 @@ public class QuizTimerService {
      * @param onExpired callback when timer expires
      */
     public void resumeTimer(Long quizId, Consumer<Long> onExpired) {
-        TimerState state = timers.get(quizId);
-        if (state != null && state.isPaused()) {
-            int remaining = state.remainingSeconds();
-            int total = state.totalSeconds();
-            
-            // Restart the timer from where it was paused
-            TimerState newState = new TimerState(remaining, total, true, false, null);
-            timers.put(quizId, newState);
+        AtomicBoolean didResume = new AtomicBoolean(false);
+        TimerState resumedState = timers.computeIfPresent(quizId, (k, state) -> {
+            if (!state.isPaused()) {
+                return state;
+            }
+            didResume.set(true);
+            return new TimerState(state.remainingSeconds(), state.totalSeconds(), true, false, null);
+        });
+        if (didResume.get() && resumedState != null) {
+            int remaining = resumedState.remainingSeconds();
+            int total = resumedState.totalSeconds();
             
             // Broadcast timer resume (game state broadcast is handled by GameFlowService)
             broadcastService.broadcastTimerTick(quizId, remaining, total);
@@ -196,15 +205,24 @@ public class QuizTimerService {
                     broadcastService.broadcastTimerExpired(quizId, current.totalSeconds());
                     broadcastService.broadcastGameState(quizId, GameStateMessage.grading(quizId));
                     if (onExpired != null && questionId != null) {
-                        onExpired.accept(questionId);
+                        try {
+                            onExpired.accept(questionId);
+                        } catch (Exception e) {
+                            logger.error("Error executing resumed timer expiry callback for quiz {} question {}: {}", quizId, questionId, e.getMessage(), e);
+                            try {
+                                broadcastService.broadcastGameState(quizId, GameStateMessage.reveal(quizId));
+                            } catch (Exception fallbackError) {
+                                logger.error("Failed to broadcast fallback state after callback error: {}", fallbackError.getMessage());
+                            }
+                        }
                     }
                 } else {
-                    timers.put(quizId, current.withRemaining(rem));
+                    timers.computeIfPresent(quizId, (k, existing) -> existing.isPaused() ? existing : existing.withRemaining(rem));
                     broadcastService.broadcastTimerTick(quizId, rem, current.totalSeconds());
                 }
             }, 1, 1, TimeUnit.SECONDS);
             
-            timers.put(quizId, newState.withFuture(future));
+            timers.computeIfPresent(quizId, (k, existing) -> existing.withFuture(future));
             logger.info("Resumed timer for quiz {} with {} seconds remaining", quizId, remaining);
         }
     }
@@ -256,12 +274,12 @@ public class QuizTimerService {
                     }
                 }
             } else {
-                timers.put(quizId, current.withRemaining(remaining));
+                timers.computeIfPresent(quizId, (k, existing) -> existing.isPaused() ? existing : existing.withRemaining(remaining));
                 broadcastService.broadcastTimerTick(quizId, remaining, current.totalSeconds());
             }
         }, 1, 1, TimeUnit.SECONDS);
 
-        timers.put(quizId, state.withFuture(future));
+        timers.computeIfPresent(quizId, (k, existing) -> existing.withFuture(future));
         logger.info("Started global timer for quiz {} ({} seconds)", quizId, durationSeconds);
     }
 
@@ -270,16 +288,20 @@ public class QuizTimerService {
      * Uses a Runnable callback because Class mode grades the full quiz on expiry.
      */
     public void resumeGlobalTimer(Long quizId, Runnable onExpired) {
-        TimerState state = timers.get(quizId);
-        if (state == null || !state.isPaused()) {
+        AtomicBoolean didResume = new AtomicBoolean(false);
+        TimerState resumedState = timers.computeIfPresent(quizId, (k, state) -> {
+            if (!state.isPaused()) {
+                return state;
+            }
+            didResume.set(true);
+            return new TimerState(state.remainingSeconds(), state.totalSeconds(), true, false, null);
+        });
+        if (!didResume.get() || resumedState == null) {
             return;
         }
 
-        int remaining = state.remainingSeconds();
-        int total = state.totalSeconds();
-
-        TimerState newState = new TimerState(remaining, total, true, false, null);
-        timers.put(quizId, newState);
+        int remaining = resumedState.remainingSeconds();
+        int total = resumedState.totalSeconds();
 
         broadcastService.broadcastTimerTick(quizId, remaining, total);
 
@@ -305,12 +327,12 @@ public class QuizTimerService {
                     }
                 }
             } else {
-                timers.put(quizId, current.withRemaining(rem));
+                timers.computeIfPresent(quizId, (k, existing) -> existing.isPaused() ? existing : existing.withRemaining(rem));
                 broadcastService.broadcastTimerTick(quizId, rem, current.totalSeconds());
             }
         }, 1, 1, TimeUnit.SECONDS);
 
-        timers.put(quizId, newState.withFuture(future));
+        timers.computeIfPresent(quizId, (k, existing) -> existing.withFuture(future));
         logger.info("Resumed global timer for quiz {} with {} seconds remaining", quizId, remaining);
     }
 

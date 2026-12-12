@@ -51,6 +51,9 @@ public class RealtimeFacade {
      * Broadcasts a message to all participants in a quiz.
      */
     public void broadcastToQuiz(Long quizId, Object message) {
-        broadcastService.sendToHost(quizId, null); // placeholder — extend as needed
+        if (quizId == null || message == null) {
+            return;
+        }
+        broadcastService.broadcastCustomMessage(quizId, message);
     }
 }

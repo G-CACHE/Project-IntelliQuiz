@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { BiLock, BiPlus, BiTrash, BiX, BiErrorCircle, BiShield, BiSave, BiEdit } from 'react-icons/bi';
 import CustomSelect from '../../components/common/CustomSelect';
 import { Loader } from '../../components/common/Loader';
-import { usersApi, quizzesApi } from '../../services/api';
+import { usersApi, quizzesApi, type QuizAssignment as ApiQuizAssignment } from '../../services/api';
 
 interface Quiz {
   id: number;
@@ -16,14 +16,8 @@ interface AdminUser {
   role: 'ADMIN' | 'SUPER_ADMIN';
 }
 
-interface QuizAssignment {
-  id: number;
-  adminId: number;
-  adminUsername: string;
-  quizId: number;
-  quizTitle: string;
-  permissions: string[];
-  assignedAt: string;
+interface QuizAssignment extends ApiQuizAssignment {
+  assignedAt?: string;
 }
 
 interface AdminPermission {
@@ -39,10 +33,11 @@ const AVAILABLE_PERMISSIONS: AdminPermission[] = [
   { key: 'CAN_HOST_GAME', label: 'Host Game', description: 'Access live session controls and proctor PIN' },
 ];
 
-const normalizeAssignments = (assignments: QuizAssignment[]) =>
-  assignments
-    .filter((assignment) => assignment.quizId && assignment.quizTitle)
-    .sort((a, b) => a.quizTitle.localeCompare(b.quizTitle));
+const formatAssignedDate = (assignedAt?: string): string => {
+  if (!assignedAt) return '—';
+  const date = new Date(assignedAt);
+  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleDateString();
+};
 
 export default function PermissionManagementPage() {
   const [assignments, setAssignments] = useState<QuizAssignment[]>([]);
@@ -71,8 +66,17 @@ export default function PermissionManagementPage() {
 
   const selectedAssignments = useMemo(() => {
     if (!selectedUser) return [];
-    return normalizeAssignments(assignments.filter((assignment) => assignment.adminId === selectedUser.id));
-  }, [assignments, selectedUser]);
+    return assignments
+      .filter((assignment) => Boolean(assignment.quizId))
+      .map((assignment) => ({
+        ...assignment,
+        quizTitle:
+          assignment.quizTitle ||
+          quizzes.find((q) => q.id === assignment.quizId)?.title ||
+          `Quiz #${assignment.quizId}`,
+      }))
+      .sort((a, b) => (a.quizTitle || '').localeCompare(b.quizTitle || ''));
+  }, [assignments, quizzes, selectedUser]);
 
   const loadData = async () => {
     setLoading(true);
@@ -83,7 +87,7 @@ export default function PermissionManagementPage() {
         quizzesApi.getAll(),
       ]);
 
-      setAdmins(usersRes.filter((user) => user.role === 'ADMIN'));
+      setAdmins(usersRes.filter((user): user is AdminUser => user.role === 'ADMIN'));
       setQuizzes(quizzesRes);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load data');
@@ -125,7 +129,7 @@ export default function PermissionManagementPage() {
 
   const openEditAssignment = (assignment: QuizAssignment) => {
     setFormData({
-      adminId: assignment.adminId,
+      adminId: Number(selectedUserId),
       quizId: assignment.quizId,
       permissions: [...assignment.permissions],
     });
@@ -159,15 +163,13 @@ export default function PermissionManagementPage() {
   };
 
   const handleRevokeAccess = async () => {
-    if (!selectedAssignment) return;
+    if (!selectedAssignment || !selectedUserId) return;
     setSaving(true);
     try {
-      await usersApi.revokePermissions(selectedAssignment.adminId, selectedAssignment.quizId);
+      await usersApi.revokePermissions(Number(selectedUserId), selectedAssignment.quizId);
       setShowDeleteConfirm(false);
       setSelectedAssignment(null);
-      if (selectedUserId) {
-        await loadAssignmentsForUser(Number(selectedUserId));
-      }
+      await loadAssignmentsForUser(Number(selectedUserId));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to revoke access');
     } finally {
@@ -260,7 +262,7 @@ export default function PermissionManagementPage() {
                       ))}
                     </div>
                   </td>
-                  <td style={{ color: '#6b6264', fontSize: 13 }}>{new Date(assignment.assignedAt).toLocaleDateString()}</td>
+                  <td style={{ color: '#6b6264', fontSize: 13 }}>{formatAssignedDate(assignment.assignedAt)}</td>
                   <td style={{ textAlign: 'right' }}>
                     <button className="btn-icon" onClick={() => openEditAssignment(assignment)} title="Edit permissions">
                       <BiEdit size={18} />
@@ -365,8 +367,8 @@ export default function PermissionManagementPage() {
                   <BiTrash size={26} />
                 </div>
                 <p style={{ color: '#374151', margin: '0 0 4px' }}>
-                  Revoke <strong style={{ color: '#111111' }}>{selectedAssignment.adminUsername}</strong>'s access to{' '}
-                  <strong style={{ color: '#111111' }}>{selectedAssignment.quizTitle}</strong>?
+                  Revoke <strong style={{ color: '#111111' }}>{selectedUser?.username ?? 'this admin'}</strong>'s access to{' '}
+                  <strong style={{ color: '#111111' }}>{selectedAssignment.quizTitle || `Quiz #${selectedAssignment.quizId}`}</strong>?
                 </p>
               </div>
             </div>

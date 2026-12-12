@@ -311,7 +311,7 @@ export default function LoginPage() {
         .p-icon-1  { width: 100px; height: 100px; top:  4%;  left:  5%;  animation-duration: 20s; animation-delay:   0s; }
         .p-icon-2  { width: 110px; height: 110px; top:  6%;  left: 45%;  animation-duration: 26s; animation-delay:  -4s; }
         .p-icon-3  { width: 120px; height: 120px; top:  8%;  right: 4%;  animation-duration: 23s; animation-delay:  -9s; }
-        .p-icon-4  { width: 105px; height: 105px; top: 36%;  left: %;  animation-duration: 29s; animation-delay:  -6s; }
+        .p-icon-4  { width: 105px; height: 105px; top: 36%;  left:  5%;  animation-duration: 29s; animation-delay:  -6s; }
         .p-icon-5  { width: 115px; height: 115px; top: 40%;  left: 42%;  animation-duration: 19s; animation-delay: -14s; }
         .p-icon-6  { width: 100px; height: 100px; top: 38%;  right: 5%;  animation-duration: 25s; animation-delay:  -2s; }
         .p-icon-7  { width: 110px; height: 110px; top: 72%;  left: 22%;  animation-duration: 22s; animation-delay: -11s; }

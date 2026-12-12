@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import CustomSelect from '../../components/common/CustomSelect';
 import {
@@ -19,7 +19,7 @@ import { parseSmartName } from '../../utils/nameUtils';
 import '../../styles/admin.css';
 
 export default function AdminHostPage() {
-  const [quizzes, setQuizzes] = useState<Quiz[]>([]);
+  const [allQuizzes, setAllQuizzes] = useState<Quiz[]>([]);
   const [selectedQuizId, setSelectedQuizId] = useState<number>(0);
   const [teams, setTeams] = useState<Team[]>([]);
   const [scoreboard, setScoreboard] = useState<ScoreboardEntry[]>([]);
@@ -27,9 +27,31 @@ export default function AdminHostPage() {
   const [error, setError] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const navigate = useNavigate();
-  const { assignments, isSuperAdmin } = useAuth();
+  const { assignments, isSuperAdmin, loading: authLoading } = useAuth();
 
-  useEffect(() => { loadQuizzes(); }, []);
+  const quizzes = useMemo(() => {
+    if (isSuperAdmin()) return allQuizzes;
+    const quizIdsWithHostPermission = assignments
+      .filter((a) => a.permissions.includes('CAN_HOST_GAME'))
+      .map((a) => a.quizId);
+    return allQuizzes.filter((q) => quizIdsWithHostPermission.includes(q.id));
+  }, [allQuizzes, assignments, isSuperAdmin]);
+
+  useEffect(() => {
+    if (!authLoading) {
+      loadQuizzes();
+    }
+  }, [authLoading]);
+
+  useEffect(() => {
+    if (selectedQuizId === 0 && quizzes.length > 0) {
+      const active = quizzes.find((q) => q.status === 'ACTIVE');
+      const ready = quizzes.find((q) => q.status === 'READY');
+      if (active) setSelectedQuizId(active.id);
+      else if (ready) setSelectedQuizId(ready.id);
+    }
+  }, [quizzes, selectedQuizId]);
+
   useEffect(() => {
     if (selectedQuizId) { loadTeams(); loadScoreboard(); }
     else { setTeams([]); setScoreboard([]); }
@@ -44,22 +66,8 @@ export default function AdminHostPage() {
 
   const loadQuizzes = async () => {
     try {
-      const allQuizzes = await quizzesApi.getAll();
-      
-      // Filter quizzes based on user's CAN_HOST_GAME permission (unless super admin)
-      let filteredQuizzes = allQuizzes;
-      if (!isSuperAdmin()) {
-        const quizIdsWithHostPermission = assignments
-          .filter(a => a.permissions.includes('CAN_HOST_GAME'))
-          .map(a => a.quizId);
-        filteredQuizzes = allQuizzes.filter(q => quizIdsWithHostPermission.includes(q.id));
-      }
-      
-      setQuizzes(filteredQuizzes);
-      const active = filteredQuizzes.find((q) => q.status === 'ACTIVE');
-      const ready = filteredQuizzes.find((q) => q.status === 'READY');
-      if (active) setSelectedQuizId(active.id);
-      else if (ready) setSelectedQuizId(ready.id);
+      const fetchedQuizzes = await quizzesApi.getAll();
+      setAllQuizzes(fetchedQuizzes);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load quizzes');
     } finally {

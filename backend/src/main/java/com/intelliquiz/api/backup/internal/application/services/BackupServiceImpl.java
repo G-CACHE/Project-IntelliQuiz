@@ -80,7 +80,11 @@ public class BackupServiceImpl implements BackupService {
             logger.info("Backup created successfully: {}", filename);
         } catch (Exception e) {
             record.setStatus(BackupStatus.FAILED);
-            record.setErrorMessage(e.getMessage());
+            String errMsg = e.getMessage();
+            if (errMsg != null && errMsg.length() > 2000) {
+                errMsg = errMsg.substring(0, 2000);
+            }
+            record.setErrorMessage(errMsg);
             logger.error("Backup failed: {}", e.getMessage(), e);
         }
 
@@ -128,9 +132,13 @@ public class BackupServiceImpl implements BackupService {
 
     @Override
     public BackupRecord restoreFromBackup(Long id, Long restoredByUserId) {
-        // Step 1: Validate backup exists and file is on disk
+        // Step 1: Validate backup exists, succeeded, and file is on disk
         BackupRecord record = backupRecordRepository.findById(id)
                 .orElseThrow(() -> new BackupNotFoundException(id));
+
+        if (record.getStatus() != BackupStatus.SUCCESS) {
+            throw new BackupException("Cannot restore from backup with status: " + record.getStatus());
+        }
 
         Path backupPath = getBackupPath(record.getFilename());
 

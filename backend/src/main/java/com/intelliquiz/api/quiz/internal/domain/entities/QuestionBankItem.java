@@ -40,6 +40,9 @@ public class QuestionBankItem {
     @Column(name = "correct_key", nullable = false)
     private String correctKey;
 
+    @Column(name = "case_sensitive", nullable = false)
+    private boolean caseSensitive = false;
+
     private int points;
 
     @Column(name = "time_limit")
@@ -88,6 +91,7 @@ public class QuestionBankItem {
         q.setType(this.type);
         q.setDifficulty(this.difficulty);
         q.setCorrectKey(this.correctKey);
+        q.setCaseSensitive(this.caseSensitive);
         q.setPoints(this.points);
         q.setTimeLimit(this.timeLimit);
         q.setOrderIndex(orderIndex);
@@ -105,6 +109,7 @@ public class QuestionBankItem {
         item.setType(question.getType());
         item.setDifficulty(question.getDifficulty());
         item.setCorrectKey(question.getCorrectKey());
+        item.setCaseSensitive(question.isCaseSensitive());
         item.setPoints(question.getPoints());
         item.setTimeLimit(question.getTimeLimit());
         item.setOptions(new ArrayList<>(question.getOptions()));
@@ -162,6 +167,14 @@ public class QuestionBankItem {
 
     public void setCorrectKey(String correctKey) {
         this.correctKey = correctKey;
+    }
+
+    public boolean isCaseSensitive() {
+        return caseSensitive;
+    }
+
+    public void setCaseSensitive(boolean caseSensitive) {
+        this.caseSensitive = caseSensitive;
     }
 
     public int getPoints() {

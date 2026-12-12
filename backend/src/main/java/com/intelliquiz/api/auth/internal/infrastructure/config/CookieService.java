@@ -38,14 +38,14 @@ public class CookieService {
 
     /**
      * Creates an HttpOnly refresh-token cookie (long-lived).
-     * Scoped to /api/auth/refresh so it is only sent to the refresh endpoint.
+     * Scoped to /api/auth so it is sent to both /api/auth/refresh and /api/auth/logout.
      */
     public ResponseCookie createRefreshCookie(String token) {
         return ResponseCookie.from(REFRESH_COOKIE_NAME, token)
                 .httpOnly(true)
                 .secure(secureCookie)
                 .sameSite("Lax")
-                .path("/api/auth/refresh")
+                .path("/api/auth")
                 .maxAge(refreshExpirationMs / 1000)
                 .build();
     }
@@ -71,7 +71,7 @@ public class CookieService {
                 .httpOnly(true)
                 .secure(secureCookie)
                 .sameSite("Lax")
-                .path("/")
+                .path("/api/auth")
                 .maxAge(0)
                 .build();
     }

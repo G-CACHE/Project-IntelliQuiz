@@ -13,6 +13,11 @@ public interface SpringRefreshTokenRepository extends JpaRepository<RefreshToken
 
     Optional<RefreshToken> findByTokenHash(String tokenHash);
 
+    /** Atomically revoke a single valid (non-revoked, non-expired) token during rotation. */
+    @Modifying
+    @Query("UPDATE RefreshToken r SET r.revoked = true WHERE r.tokenHash = :tokenHash AND r.revoked = false AND r.expiresAt > :now")
+    int revokeIfValid(@Param("tokenHash") String tokenHash, @Param("now") Instant now);
+
     /** Revoke all active tokens for a user (used on logout). */
     @Modifying
     @Query("UPDATE RefreshToken r SET r.revoked = true WHERE r.userId = :userId AND r.revoked = false")

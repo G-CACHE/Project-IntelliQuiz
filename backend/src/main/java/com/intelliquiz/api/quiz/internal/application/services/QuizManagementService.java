@@ -20,6 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 
 /**
@@ -98,15 +99,12 @@ public class QuizManagementService {
      * @param role   the current user's role
      * @return list of accessible quizzes
      */
+    @Transactional(readOnly = true)
     public List<Quiz> getQuizzesForUser(Long userId, SystemRole role) {
         if (role == SystemRole.SUPER_ADMIN) {
-            List<Quiz> quizzes = quizRepository.findAll();
-            quizzes.forEach(this::ensureQuizCode);
-            return quizzes;
+            return quizRepository.findAll();
         }
-        List<Quiz> quizzes = quizRepository.findByCreatedByUserId(userId);
-        quizzes.forEach(this::ensureQuizCode);
-        return quizzes;
+        return quizRepository.findByCreatedByUserId(userId);
     }
 
     /**
@@ -120,11 +118,11 @@ public class QuizManagementService {
      * @throws EntityNotFoundException if the quiz doesn't exist
      * @throws AccessDeniedException   if the user doesn't own the quiz
      */
+    @Transactional(readOnly = true)
     public Quiz getQuizForUser(Long quizId, Long userId, SystemRole role) {
         Quiz quiz = quizRepository.findById(quizId)
                 .orElseThrow(() -> new EntityNotFoundException("Quiz", quizId));
-        ensureQuizCode(quiz);
-        if (role != SystemRole.SUPER_ADMIN && !quiz.getCreatedByUserId().equals(userId)) {
+        if (role != SystemRole.SUPER_ADMIN && !Objects.equals(quiz.getCreatedByUserId(), userId)) {
             throw new AccessDeniedException("You do not have access to this quiz");
         }
         return quiz;
@@ -140,6 +138,7 @@ public class QuizManagementService {
      * @throws EntityNotFoundException if the quiz doesn't exist
      * @throws AccessDeniedException   if the user doesn't own the quiz
      */
+    @Transactional(readOnly = true)
     public void verifyQuizAccess(Long quizId, Long userId, SystemRole role) {
         getQuizForUser(quizId, userId, role);
     }
@@ -176,7 +175,8 @@ public class QuizManagementService {
         }
         
         quiz.validateTitle();
-        
+        ensureQuizCodeInMemory(quiz);
+
         return quizRepository.save(quiz);
     }
 
@@ -207,11 +207,10 @@ public class QuizManagementService {
      * @return the quiz
      * @throws EntityNotFoundException if the quiz doesn't exist
      */
+    @Transactional(readOnly = true)
     public Quiz getQuiz(Long quizId) {
-        Quiz quiz = quizRepository.findById(quizId)
+        return quizRepository.findById(quizId)
             .orElseThrow(() -> new EntityNotFoundException("Quiz", quizId));
-        ensureQuizCode(quiz);
-        return quiz;
     }
 
     /**
@@ -219,15 +218,15 @@ public class QuizManagementService {
      * 
      * @return list of all quizzes
      */
+    @Transactional(readOnly = true)
     public List<Quiz> getAllQuizzes() {
-        List<Quiz> quizzes = quizRepository.findAll();
-        quizzes.forEach(this::ensureQuizCode);
-        return quizzes;
+        return quizRepository.findAll();
     }
 
     /**
      * Gets a quiz by participant-facing quiz code.
      */
+    @Transactional(readOnly = true)
     public Optional<Quiz> getQuizByCode(String quizCode) {
         if (quizCode == null || quizCode.isBlank()) {
             return Optional.empty();
@@ -247,6 +246,7 @@ public class QuizManagementService {
         Quiz quiz = quizRepository.findById(quizId)
                 .orElseThrow(() -> new EntityNotFoundException("Quiz", quizId));
         QuizStatus oldStatus = quiz.getStatus();
+        ensureQuizCodeInMemory(quiz);
         quiz.transitionToReady();
         Quiz saved = quizRepository.save(quiz);
         eventPublisher.publishEvent(new QuizStatusChangedEvent(
@@ -286,11 +286,10 @@ public class QuizManagementService {
         return saved;
     }
 
-    private void ensureQuizCode(Quiz quiz) {
+    private void ensureQuizCodeInMemory(Quiz quiz) {
         if (quiz.getQuizCode() != null && !quiz.getQuizCode().isBlank()) {
             return;
         }
         quiz.setQuizCode(generateUniqueQuizCode());
-        quizRepository.save(quiz);
     }
 }

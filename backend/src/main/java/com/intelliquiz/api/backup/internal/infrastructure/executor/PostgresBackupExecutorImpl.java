@@ -15,6 +15,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -291,8 +292,9 @@ public class PostgresBackupExecutorImpl implements PostgresBackupExecutor {
 
             Process process = processBuilder.start();
 
-            String errorOutput = readStream(process.getErrorStream());
-            String stdOutput = readStream(process.getInputStream());
+            // Drain stdout and stderr concurrently to avoid pipe-buffer deadlocks
+            CompletableFuture<String> stderrFuture = CompletableFuture.supplyAsync(() -> readStreamUnchecked(process.getErrorStream()));
+            CompletableFuture<String> stdoutFuture = CompletableFuture.supplyAsync(() -> readStreamUnchecked(process.getInputStream()));
 
             boolean completed = process.waitFor(COMMAND_TIMEOUT_MINUTES, TimeUnit.MINUTES);
 
@@ -300,6 +302,9 @@ public class PostgresBackupExecutorImpl implements PostgresBackupExecutor {
                 process.destroyForcibly();
                 throw new BackupException(operationName + " timed out after " + COMMAND_TIMEOUT_MINUTES + " minutes");
             }
+
+            String errorOutput = stderrFuture.join();
+            String stdOutput = stdoutFuture.join();
 
             int exitCode = process.exitValue();
             if (exitCode != 0) {
@@ -312,6 +317,15 @@ public class PostgresBackupExecutorImpl implements PostgresBackupExecutor {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new BackupException(operationName + " was interrupted", e);
+        }
+    }
+
+    private String readStreamUnchecked(java.io.InputStream inputStream) {
+        try {
+            return readStream(inputStream);
+        } catch (IOException e) {
+            logger.warn("Error reading process output stream: {}", e.getMessage());
+            return "";
         }
     }
 

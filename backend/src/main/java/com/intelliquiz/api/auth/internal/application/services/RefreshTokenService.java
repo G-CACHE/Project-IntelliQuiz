@@ -2,6 +2,11 @@ package com.intelliquiz.api.auth.internal.application.services;
 
 import com.intelliquiz.api.auth.internal.domain.entities.RefreshToken;
 import com.intelliquiz.api.auth.internal.infrastructure.persistence.SpringRefreshTokenRepository;
+import com.intelliquiz.api.shared.enums.SystemRole;
+import com.intelliquiz.api.shared.exceptions.AuthenticationFailedException;
+import com.intelliquiz.api.shared.exceptions.EntityNotFoundException;
+import com.intelliquiz.api.user.UserFacade;
+import com.intelliquiz.api.user.dto.UserInfoDto;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -57,6 +62,44 @@ public class RefreshTokenService {
         return repository.findByTokenHash(hash)
                 .filter(RefreshToken::isValid);
     }
+
+    /**
+     * Atomically validates and revokes the old refresh token, reloads the user from UserFacade
+     * (rejecting deleted users and picking up any role changes), and issues a new refresh token.
+     */
+    @Transactional
+    public RotationResult validateAndRotate(String oldRawToken, UserFacade userFacade) {
+        String oldHash = sha256(oldRawToken);
+        Instant now = Instant.now();
+
+        RefreshToken stored = repository.findByTokenHash(oldHash)
+                .filter(RefreshToken::isValid)
+                .orElseThrow(() -> new AuthenticationFailedException("Invalid or expired refresh token"));
+
+        // Atomically consume the old token so concurrent refresh requests cannot both succeed
+        int updated = repository.revokeIfValid(oldHash, now);
+        if (updated == 0) {
+            throw new AuthenticationFailedException("Invalid or expired refresh token");
+        }
+
+        // Reload user to avoid stale roles or issuing tokens for deleted users
+        UserInfoDto currentUser;
+        try {
+            currentUser = userFacade.getUserById(stored.getUserId());
+        } catch (EntityNotFoundException e) {
+            repository.revokeAllByUserId(stored.getUserId());
+            throw new AuthenticationFailedException("User account no longer exists");
+        }
+
+        String newRawToken = createRefreshToken(
+                currentUser.id(),
+                currentUser.username(),
+                currentUser.role().name()
+        );
+        return new RotationResult(currentUser.id(), currentUser.username(), currentUser.role(), newRawToken);
+    }
+
+    public record RotationResult(Long userId, String username, SystemRole role, String newRefreshToken) {}
 
     /**
      * Rotates a refresh token: revokes the old one and issues a new raw token.

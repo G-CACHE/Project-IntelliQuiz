@@ -1,35 +1,33 @@
 import { describe, it, expect } from 'vitest';
 import fc from 'fast-check';
+import type { CommandType, CommandMessage } from '../../../services/api';
 
 /**
  * Property 5: Proctor Command Dispatch
- * For any control button click by the proctor, the system SHALL send the
- * corresponding realtime command (START_QUIZ, SHOW_BUFFER, REVEAL_ANSWER,
- * SHOW_SCOREBOARD, NEXT_QUESTION, or END_QUIZ) to the server.
- * 
+ * For any control button click by the host/proctor, the system SHALL send the
+ * corresponding realtime command (START_QUIZ, PAUSE, RESUME, VIEW_LEADERBOARD,
+ * NEXT_QUESTION, or END_QUIZ) to the server.
+ *
  * Validates: Requirements 4.7
  */
 
-type GameState = 'LOBBY' | 'QUESTION' | 'BUFFER' | 'ANSWER_REVEAL' | 'SCOREBOARD' | 'FINAL_RESULTS';
-type CommandType = 'START_QUIZ' | 'SHOW_BUFFER' | 'REVEAL_ANSWER' | 'SHOW_SCOREBOARD' | 'NEXT_QUESTION' | 'END_QUIZ';
+type GameState = 'LOBBY' | 'QUESTION' | 'PAUSED' | 'BUFFER' | 'ANSWER_REVEAL' | 'SCOREBOARD' | 'FINAL_RESULTS';
 
-interface CommandMessage {
-  type: CommandType;
-}
-
-// Map game state to available commands
+// Map game state to available commands matching HostGame.tsx
 const getAvailableCommands = (state: GameState, isLastQuestion: boolean): CommandType[] => {
   switch (state) {
     case 'LOBBY':
       return ['START_QUIZ'];
     case 'QUESTION':
-      return ['SHOW_BUFFER'];
+      return ['PAUSE'];
+    case 'PAUSED':
+      return ['RESUME'];
     case 'BUFFER':
-      return ['REVEAL_ANSWER'];
+      return ['NEXT_QUESTION'];
     case 'ANSWER_REVEAL':
-      return ['SHOW_SCOREBOARD'];
+      return isLastQuestion ? ['END_QUIZ'] : ['VIEW_LEADERBOARD', 'NEXT_QUESTION'];
     case 'SCOREBOARD':
-      return isLastQuestion ? ['END_QUIZ'] : ['NEXT_QUESTION'];
+      return isLastQuestion ? [] : ['NEXT_QUESTION', 'END_QUIZ'];
     case 'FINAL_RESULTS':
       return [];
     default:
@@ -44,23 +42,23 @@ const simulateCommandDispatch = (
   isLastQuestion: boolean
 ): CommandMessage | null => {
   const availableCommands = getAvailableCommands(state, isLastQuestion);
-  
+
   // Map button actions to commands
   const actionToCommand: Record<string, CommandType> = {
-    'start': 'START_QUIZ',
-    'showBuffer': 'SHOW_BUFFER',
-    'revealAnswer': 'REVEAL_ANSWER',
-    'showScoreboard': 'SHOW_SCOREBOARD',
-    'nextQuestion': 'NEXT_QUESTION',
-    'endQuiz': 'END_QUIZ',
+    start: 'START_QUIZ',
+    pause: 'PAUSE',
+    resume: 'RESUME',
+    viewLeaderboard: 'VIEW_LEADERBOARD',
+    nextQuestion: 'NEXT_QUESTION',
+    endQuiz: 'END_QUIZ',
   };
 
   const command = actionToCommand[buttonAction];
-  
+
   if (command && availableCommands.includes(command)) {
     return { type: command };
   }
-  
+
   return null;
 };
 
@@ -74,11 +72,11 @@ describe('Property 5: Proctor Command Dispatch', () => {
   /**
    * Feature: proctor-participant-ui, Property 5: Proctor Command Dispatch
    */
-  
+
   it('should dispatch START_QUIZ command from LOBBY state', () => {
     fc.assert(
       fc.property(
-        fc.boolean(), // isLastQuestion (doesn't matter for LOBBY)
+        fc.boolean(),
         (isLastQuestion) => {
           const command = simulateCommandDispatch('LOBBY', 'start', isLastQuestion);
           expect(command).not.toBeNull();
@@ -89,46 +87,44 @@ describe('Property 5: Proctor Command Dispatch', () => {
     );
   });
 
-  it('should dispatch SHOW_BUFFER command from QUESTION state', () => {
+  it('should dispatch PAUSE command from QUESTION state', () => {
     fc.assert(
       fc.property(
         fc.boolean(),
         (isLastQuestion) => {
-          const command = simulateCommandDispatch('QUESTION', 'showBuffer', isLastQuestion);
+          const command = simulateCommandDispatch('QUESTION', 'pause', isLastQuestion);
           expect(command).not.toBeNull();
-          expect(command?.type).toBe('SHOW_BUFFER');
+          expect(command?.type).toBe('PAUSE');
         }
       ),
       { numRuns: 100 }
     );
   });
 
-  it('should dispatch REVEAL_ANSWER command from BUFFER state', () => {
+  it('should dispatch RESUME command from PAUSED state', () => {
     fc.assert(
       fc.property(
         fc.boolean(),
         (isLastQuestion) => {
-          const command = simulateCommandDispatch('BUFFER', 'revealAnswer', isLastQuestion);
+          const command = simulateCommandDispatch('PAUSED', 'resume', isLastQuestion);
           expect(command).not.toBeNull();
-          expect(command?.type).toBe('REVEAL_ANSWER');
+          expect(command?.type).toBe('RESUME');
         }
       ),
       { numRuns: 100 }
     );
   });
 
-  it('should dispatch SHOW_SCOREBOARD command from ANSWER_REVEAL state', () => {
-    fc.assert(
-      fc.property(
-        fc.boolean(),
-        (isLastQuestion) => {
-          const command = simulateCommandDispatch('ANSWER_REVEAL', 'showScoreboard', isLastQuestion);
-          expect(command).not.toBeNull();
-          expect(command?.type).toBe('SHOW_SCOREBOARD');
-        }
-      ),
-      { numRuns: 100 }
-    );
+  it('should dispatch VIEW_LEADERBOARD command from ANSWER_REVEAL when not last question', () => {
+    const command = simulateCommandDispatch('ANSWER_REVEAL', 'viewLeaderboard', false);
+    expect(command).not.toBeNull();
+    expect(command?.type).toBe('VIEW_LEADERBOARD');
+  });
+
+  it('should dispatch END_QUIZ command from ANSWER_REVEAL when last question', () => {
+    const command = simulateCommandDispatch('ANSWER_REVEAL', 'endQuiz', true);
+    expect(command).not.toBeNull();
+    expect(command?.type).toBe('END_QUIZ');
   });
 
   it('should dispatch NEXT_QUESTION from SCOREBOARD when not last question', () => {
@@ -137,15 +133,15 @@ describe('Property 5: Proctor Command Dispatch', () => {
     expect(command?.type).toBe('NEXT_QUESTION');
   });
 
-  it('should dispatch END_QUIZ from SCOREBOARD when last question', () => {
-    const command = simulateCommandDispatch('SCOREBOARD', 'endQuiz', true);
+  it('should dispatch END_QUIZ from SCOREBOARD when not last question', () => {
+    const command = simulateCommandDispatch('SCOREBOARD', 'endQuiz', false);
     expect(command).not.toBeNull();
     expect(command?.type).toBe('END_QUIZ');
   });
 
   it('should only allow valid commands for each state', () => {
-    const states: GameState[] = ['LOBBY', 'QUESTION', 'BUFFER', 'ANSWER_REVEAL', 'SCOREBOARD'];
-    const commands: CommandType[] = ['START_QUIZ', 'SHOW_BUFFER', 'REVEAL_ANSWER', 'SHOW_SCOREBOARD', 'NEXT_QUESTION', 'END_QUIZ'];
+    const states: GameState[] = ['LOBBY', 'QUESTION', 'PAUSED', 'BUFFER', 'ANSWER_REVEAL', 'SCOREBOARD', 'FINAL_RESULTS'];
+    const commands: CommandType[] = ['START_QUIZ', 'PAUSE', 'RESUME', 'VIEW_LEADERBOARD', 'NEXT_QUESTION', 'END_QUIZ'];
 
     fc.assert(
       fc.property(
@@ -155,8 +151,7 @@ describe('Property 5: Proctor Command Dispatch', () => {
         (state, command, isLastQuestion) => {
           const isValid = isValidCommandForState(state, command, isLastQuestion);
           const availableCommands = getAvailableCommands(state, isLastQuestion);
-          
-          // If command is valid, it should be in available commands
+
           if (isValid) {
             expect(availableCommands).toContain(command);
           } else {

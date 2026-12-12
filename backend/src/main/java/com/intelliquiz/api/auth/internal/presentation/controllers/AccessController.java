@@ -22,8 +22,10 @@ import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 /**
  * REST controller for access code resolution.
@@ -143,7 +145,7 @@ public class AccessController {
                                 team.id(), team.name(), team.accessCode(), team.totalScore(), team.quizId()
                         ) : null,
                         quiz != null ? new AccessResolutionResponse.QuizAccessResponse(
-                                quiz.id(), quiz.title(), quiz.quizCode(), quiz.proctorPin(), quiz.isLive(), quiz.status(), quiz.accessMode()
+                                quiz.id(), quiz.title(), quiz.quizCode(), null, quiz.isLive(), quiz.status(), quiz.accessMode()
                         ) : null
                 );
             }
@@ -231,17 +233,26 @@ public class AccessController {
         if (existingByDevice != null) {
             resolvedTeam = existingByDevice;
         } else if (existingByName != null) {
+            // Prevent hijacking an existing team name bound to a different device
+            String existingDeviceId = teamFacade.getTeamDeviceId(existingByName.id());
+            if (existingDeviceId != null && !existingDeviceId.isBlank()
+                    && (normalizedDeviceId == null || !existingDeviceId.equals(normalizedDeviceId))) {
+                throw new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "This team name is already taken on another device. Please choose a different name."
+                );
+            }
             resolvedTeam = existingByName;
         } else {
-                        resolvedTeam = teamFacade.registerTeam(quizId, request.name().trim());
-                }
+            resolvedTeam = teamFacade.registerTeam(quizId, request.name().trim());
+        }
 
-                if (normalizedDeviceId != null && !normalizedDeviceId.isBlank()) {
-                        teamFacade.bindDeviceId(resolvedTeam.id(), normalizedDeviceId);
-                }
+        if (normalizedDeviceId != null && !normalizedDeviceId.isBlank()) {
+            teamFacade.bindDeviceId(resolvedTeam.id(), normalizedDeviceId);
+        }
 
-                if (proctorSessionService != null && proctorSessionService.isKicked(quizId, resolvedTeam.id())) {
-                        throw new IllegalArgumentException("You are not allowed to join this quiz yet. Please contact your proctor, admin, or examiner for re-entry approval.");
+        if (proctorSessionService != null && proctorSessionService.isKicked(quizId, resolvedTeam.id())) {
+            throw new IllegalArgumentException("You are not allowed to join this quiz yet. Please contact your proctor, admin, or examiner for re-entry approval.");
         }
 
         AccessResolutionResponse response = AccessResolutionResponse.participant(
@@ -256,7 +267,7 @@ public class AccessController {
                         quiz.id(),
                         quiz.title(),
                         quiz.quizCode(),
-                        quiz.proctorPin(),
+                        null,
                         quiz.isLive(),
                         quiz.status(),
                         quiz.accessMode()

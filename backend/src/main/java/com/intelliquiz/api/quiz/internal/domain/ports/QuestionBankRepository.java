@@ -31,4 +31,6 @@ public interface QuestionBankRepository {
     List<QuestionBankItem> findAllById(List<Long> ids);
 
     List<QuestionBankItem> findBySourceQuizId(Long sourceQuizId);
+
+    List<QuestionBankItem> findByOwnerUserIdAndSourceQuizId(Long ownerUserId, Long sourceQuizId);
 }

@@ -4,6 +4,7 @@ import com.intelliquiz.api.realtime.internal.application.services.*;
 import com.intelliquiz.api.realtime.internal.presentation.dto.SubmissionMessage;
 import com.intelliquiz.api.realtime.internal.domain.enums.GameState;
 import com.intelliquiz.api.quiz.QuizFacade;
+import com.intelliquiz.api.shared.enums.NavigationMode;
 import com.intelliquiz.api.submission.SubmissionFacade;
 import com.intelliquiz.api.team.TeamFacade;
 import lombok.RequiredArgsConstructor;
@@ -32,6 +33,8 @@ public class QuizSubmissionController {
     private final QuizBroadcastService broadcastService;
     private final QuizFacade quizFacade;
     private final TeamFacade teamFacade;
+    private final ProctorSessionService proctorSessionService;
+    private final GameFlowService gameFlowService;
 
     /**
      * Submit an answer for a quiz question.
@@ -57,11 +60,47 @@ public class QuizSubmissionController {
     public ResponseEntity<?> submitAnswer(
             @PathVariable Long quizId,
             @RequestParam Long teamId,
-            @RequestBody SubmissionMessage submission) {
+            @RequestBody(required = false) SubmissionMessage submission) {
+
+        if (submission == null || submission.questionId() == null) {
+            return ResponseEntity.badRequest().body(new SubmissionResponse(
+                "rejected",
+                null,
+                "questionId is required"
+            ));
+        }
 
         log.info("Answer submission: quiz={}, team={}, question={}", quizId, teamId, submission.questionId());
 
         try {
+            var quizInfo = quizFacade.findQuizInfo(quizId).orElse(null);
+            if (quizInfo == null) {
+                return ResponseEntity.status(HttpStatus.NOT_FOUND).body(new SubmissionResponse(
+                    "rejected",
+                    null,
+                    "Quiz not found"
+                ));
+            }
+
+            // Validate team exists and belongs to this quiz
+            var teamInfo = teamFacade.getTeamInfo(teamId).orElse(null);
+            if (teamInfo == null || !quizId.equals(teamInfo.quizId())) {
+                return ResponseEntity.status(HttpStatus.FORBIDDEN).body(new SubmissionResponse(
+                    "rejected",
+                    null,
+                    "Team does not belong to this quiz"
+                ));
+            }
+
+            // Reject submissions from kicked teams
+            if (proctorSessionService.isKicked(quizId, teamId)) {
+                return ResponseEntity.status(HttpStatus.FORBIDDEN).body(new SubmissionResponse(
+                    "rejected",
+                    null,
+                    "You have been removed from this session."
+                ));
+            }
+
             // Validate: Quiz exists and is active
             GameState currentState = quizSessionManager.getCurrentState(quizId);
             log.debug("Current game state for quiz {}: {}", quizId, currentState);
@@ -95,8 +134,10 @@ public class QuizSubmissionController {
                 ));
             }
 
-            // Validate: Timer is still running
-            if (!timerService.isTimerActive(quizId)) {
+            // Validate: Timer is still running, unless untimed CLASS quiz (globalTimeLimitSeconds == 0)
+            boolean isUntimedClassQuiz = quizSessionManager.getNavigationMode(quizId) == NavigationMode.CLASS
+                    && quizInfo.globalTimeLimitSeconds() <= 0;
+            if (!isUntimedClassQuiz && !timerService.isTimerActive(quizId)) {
                 log.warn("Submission rejected for quiz {} - timer has expired", quizId);
                 return ResponseEntity.badRequest().body(new SubmissionResponse(
                     "rejected",
@@ -105,15 +146,15 @@ public class QuizSubmissionController {
                 ));
             }
 
-            // Submit answer via facade (persists to database)
+            // Submit answer via facade (persists to database & preserves option-shuffle normalization)
             var submissionInfo = submissionFacade.submitAnswer(
                 teamId,
                 submission.questionId(),
                 submission.answer()
             );
 
-            // Notify host of submission
-            broadcastService.notifyTeamSubmitted(quizId, teamId);
+            // Track submittedTeams, answered questions (CLASS mode), and host notifications
+            gameFlowService.recordTeamSubmission(quizId, teamId, submission.questionId());
 
             log.info("Answer accepted: submission={}", submissionInfo.id());
             

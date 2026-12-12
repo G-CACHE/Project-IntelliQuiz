@@ -44,9 +44,6 @@ docker-compose.override.yml
 
 # Backend (Java/Maven)
 backend/target/
-backend/.mvn/
-backend/mvnw
-backend/mvnw.cmd
 *.class
 *.jar
 *.war
@@ -62,6 +59,7 @@ frontend/**/build/
 frontend/**/.vite/
 frontend/**/.cache/
 frontend/**/coverage/
+frontend/**/build.out
 
 # Temporary files
 *.tmp

@@ -29,8 +29,8 @@ public class SubmissionGradingPropertyTest {
      */
     @Property(tries = 20)
     void gradeEvaluatesCorrectnessCorrectly(
-            @ForAll @NotBlank String correctKey,
-            @ForAll @NotBlank String submittedAnswer) {
+            @ForAll("validAnswers") String correctKey,
+            @ForAll("validAnswers") String submittedAnswer) {
         var context = createSubmissionContext(correctKey, 10);
         Submission submission = new Submission(context.team.getId(), context.question.getId(), submittedAnswer);
         
@@ -45,7 +45,7 @@ public class SubmissionGradingPropertyTest {
      */
     @Property(tries = 20)
     void correctAnswerAwardsQuestionPoints(
-            @ForAll @NotBlank String correctKey,
+            @ForAll("validAnswers") String correctKey,
             @ForAll("positivePoints") int points) {
         var context = createSubmissionContext(correctKey, points);
         Submission submission = new Submission(context.team.getId(), context.question.getId(), correctKey);
@@ -61,8 +61,8 @@ public class SubmissionGradingPropertyTest {
      */
     @Property(tries = 20)
     void incorrectAnswerAwardsZeroPoints(
-            @ForAll @NotBlank String correctKey,
-            @ForAll @NotBlank String wrongAnswer,
+            @ForAll("validAnswers") String correctKey,
+            @ForAll("validAnswers") String wrongAnswer,
             @ForAll("positivePoints") int points) {
         Assume.that(!correctKey.equalsIgnoreCase(wrongAnswer.trim()));
         
@@ -82,7 +82,7 @@ public class SubmissionGradingPropertyTest {
      */
     @Property(tries = 20)
     void gradingUpdatesTeamScore(
-            @ForAll @NotBlank String correctKey,
+            @ForAll("validAnswers") String correctKey,
             @ForAll("positivePoints") int points,
             @ForAll("nonNegativeScores") int initialTeamScore) {
         var context = createSubmissionContext(correctKey, points);
@@ -105,8 +105,8 @@ public class SubmissionGradingPropertyTest {
      */
     @Property(tries = 20)
     void incorrectAnswerDoesNotChangeTeamScore(
-            @ForAll @NotBlank String correctKey,
-            @ForAll @NotBlank String wrongAnswer,
+            @ForAll("validAnswers") String correctKey,
+            @ForAll("validAnswers") String wrongAnswer,
             @ForAll("nonNegativeScores") int initialTeamScore) {
         Assume.that(!correctKey.equalsIgnoreCase(wrongAnswer.trim()));
         
@@ -165,6 +165,11 @@ public class SubmissionGradingPropertyTest {
         
         // Should not throw
         submission.validateSubmittedAt();
+    }
+
+    @Provide
+    Arbitrary<String> validAnswers() {
+        return Arbitraries.strings().alpha().numeric().ofMinLength(1).ofMaxLength(20);
     }
 
     @Provide

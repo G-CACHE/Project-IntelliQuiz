@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback, useRef } from 'react'
 import { getOrCreateDeviceId } from '../services/deviceId'
+import { getProctorHeaders, getStoredProctorPin, type QuestionData } from '../services/api'
 
 export type SSERole = 'PARTICIPANT' | 'HOST' | 'PROCTOR'
 
@@ -14,6 +15,33 @@ export interface KickedTeam {
   name: string
   reason: string
   kickedAt: string
+}
+
+export interface SSERankingEntry {
+  teamId: number
+  teamName: string
+  score: number
+  rank: number
+  isCorrect?: boolean
+  pointsEarned: number
+  submittedAnswer?: string
+  streak: number
+}
+
+export interface SSESubmissionEvent {
+  type?: string
+  teamId?: number
+  id?: number
+  payload?: unknown
+  [key: string]: unknown
+}
+
+export interface SSEViolationEvent {
+  teamId: number
+  teamName: string
+  totalCount: number
+  lastType: string
+  autoKicked: boolean
 }
 
 interface SubmitAnswerPayload {
@@ -31,6 +59,7 @@ interface SendCommandPayload {
 interface ProctorSnapshotResponse {
   connectedTeams?: Array<{ id: number; name: string; connectedAt?: string }>
   kickedTeams?: Array<{ id: number; name: string; reason?: string; kickedAt?: string }>
+  message?: string
 }
 
 export function useSSE(
@@ -47,16 +76,16 @@ export function useSSE(
 
   const [gameState, setGameState] = useState<string>('LOBBY')
   const [participantNavigationEnabled, setParticipantNavigationEnabled] = useState(false)
-  const [currentQuestion, setCurrentQuestion] = useState<any>(null)
+  const [currentQuestion, setCurrentQuestion] = useState<QuestionData | null>(null)
   const [questionNumber, setQuestionNumber] = useState(0)
   const [totalQuestions, setTotalQuestions] = useState(0)
   const [timeRemaining, setTimeRemaining] = useState(0)
   const [timerTotalTime, setTimerTotalTime] = useState(0)
 
   const [connectedTeams, setConnectedTeams] = useState<ConnectedTeam[]>([])
-  const [submissions, setSubmissions] = useState<any[]>([])
-  const [rankings, setRankings] = useState<any[]>([])
-  const [violations, setViolations] = useState<any[]>([])
+  const [submissions, setSubmissions] = useState<SSESubmissionEvent[]>([])
+  const [rankings, setRankings] = useState<SSERankingEntry[]>([])
+  const [violations, setViolations] = useState<SSEViolationEvent[]>([])
   const [kicked, setKicked] = useState(false)
   const [kickedTeams, setKickedTeams] = useState<KickedTeam[]>([])
   const [kickReason, setKickReason] = useState<string | null>(null)
@@ -66,19 +95,17 @@ export function useSSE(
   const connectRef = useRef<() => void>(() => {})
   const disconnectRef = useRef<() => void>(() => {})
   const eventSourceRef = useRef<EventSource | null>(null)
+  const reconnectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const reconnectAttemptsRef = useRef(0)
   const maxReconnectAttemptsRef = useRef(10)
-  const questionNumberRef = useRef(0)
-  const totalQuestionsRef = useRef(0)
   const navigateRequestSeqRef = useRef(0)
 
-  useEffect(() => {
-    questionNumberRef.current = questionNumber
-  }, [questionNumber])
-
-  useEffect(() => {
-    totalQuestionsRef.current = totalQuestions
-  }, [totalQuestions])
+  const resolveProctorPin = useCallback(() => {
+    if (role === 'HOST' || role === 'PROCTOR') {
+      return accessCode || getStoredProctorPin() || undefined
+    }
+    return undefined
+  }, [accessCode, role])
 
   const normalizeGameState = (state?: string) => {
     if (!state) return 'UNKNOWN'
@@ -87,7 +114,7 @@ export function useSSE(
     return state
   }
 
-  const normalizeRankings = (raw: any[]): any[] => {
+  const normalizeRankings = (raw: Array<Record<string, unknown>>): SSERankingEntry[] => {
     return raw.map((entry, idx) => {
       // Backend sends totalScore for final team scoring; score is legacy field
       // Always prefer totalScore for accuracy, especially after answer reveals
@@ -112,13 +139,13 @@ export function useSSE(
 
     const response = await fetch(`/api/quiz/${quizIdStr}/proctor-snapshot`, {
       method: 'GET',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getProctorHeaders(resolveProctorPin()),
       credentials: 'include',
     })
 
     const data = (await response.json()) as ProctorSnapshotResponse
     if (!response.ok) {
-      setError((data as any)?.message || 'Failed to load proctor snapshot')
+      setError(data?.message || 'Failed to load proctor snapshot')
       return data
     }
 
@@ -143,10 +170,15 @@ export function useSSE(
     setKickedTeams(kickedSnapshot)
 
     return data
-  }, [quizIdStr, role])
+  }, [quizIdStr, resolveProctorPin, role])
 
   const connect = useCallback(() => {
     if (eventSourceRef.current) return
+
+    if (reconnectTimeoutRef.current) {
+      clearTimeout(reconnectTimeoutRef.current)
+      reconnectTimeoutRef.current = null
+    }
 
     setConnecting(true)
     setError(null)
@@ -154,7 +186,11 @@ export function useSSE(
     const params = new URLSearchParams()
     params.append('role', role)
     if (teamId !== undefined && teamId !== null) params.append('teamId', String(teamId))
-    if (accessCode) params.append('accessCode', accessCode)
+    const resolvedAccessCode =
+      role === 'HOST' || role === 'PROCTOR'
+        ? (accessCode || getStoredProctorPin() || undefined)
+        : accessCode
+    if (resolvedAccessCode) params.append('accessCode', resolvedAccessCode)
     // Include device ID for sticky sessions
     params.append('deviceId', getOrCreateDeviceId())
 
@@ -172,6 +208,10 @@ export function useSSE(
     }
 
     source.onerror = () => {
+      source.close()
+      if (eventSourceRef.current === source) {
+        eventSourceRef.current = null
+      }
       setConnected(false)
       setConnecting(false)
 
@@ -181,9 +221,13 @@ export function useSSE(
       }
 
       reconnectAttemptsRef.current += 1
-      setTimeout(() => {
+      if (reconnectTimeoutRef.current) {
+        clearTimeout(reconnectTimeoutRef.current)
+      }
+      reconnectTimeoutRef.current = setTimeout(() => {
+        reconnectTimeoutRef.current = null
         if (!eventSourceRef.current) {
-          connect()
+          connectRef.current()
         }
       }, Math.min(30000, 1000 * reconnectAttemptsRef.current))
     }
@@ -194,16 +238,7 @@ export function useSSE(
 
         if (Array.isArray(data)) {
           // Rank-only payloads are used for both interim and final scoreboards.
-          // If we already reached the last question, keep the UI in FINAL_RESULTS mode.
-          const reachedLastQuestion =
-            totalQuestionsRef.current > 0 && questionNumberRef.current >= totalQuestionsRef.current
-
-          setGameState((prev) => {
-            if (prev === 'FINAL_RESULTS' || reachedLastQuestion) {
-              return 'FINAL_RESULTS'
-            }
-            return 'SCOREBOARD'
-          })
+          setGameState((prev) => (prev === 'FINAL_RESULTS' ? 'FINAL_RESULTS' : 'SCOREBOARD'))
           setRankings(normalizeRankings(data))
           return
         }
@@ -279,7 +314,7 @@ export function useSSE(
         }
 
         if (data.correctAnswer) {
-          setCurrentQuestion((prev: any) =>
+          setCurrentQuestion((prev) =>
             prev ? { ...prev, correctAnswer: data.correctAnswer } : prev
           )
         }
@@ -318,10 +353,13 @@ export function useSSE(
 
     source.addEventListener('SUBMISSION_NOTIFY', (evt) => {
       try {
-        const data = JSON.parse((evt as MessageEvent).data)
+        const data = JSON.parse((evt as MessageEvent).data) as SSESubmissionEvent
+        if (data?.type !== 'TEAM_SUBMITTED') {
+          return
+        }
         const payloadTeamId = Number(data?.payload)
         const directTeamId = Number(data?.teamId ?? data?.id)
-        const normalized = {
+        const normalized: SSESubmissionEvent = {
           ...data,
           teamId: Number.isFinite(payloadTeamId) && payloadTeamId > 0
             ? payloadTeamId
@@ -404,7 +442,13 @@ export function useSSE(
           source.close()
           eventSourceRef.current = null
           reconnectAttemptsRef.current = 0
-          setTimeout(() => connectRef.current(), 300)
+          if (reconnectTimeoutRef.current) {
+            clearTimeout(reconnectTimeoutRef.current)
+          }
+          reconnectTimeoutRef.current = setTimeout(() => {
+            reconnectTimeoutRef.current = null
+            connectRef.current()
+          }, 300)
         }
       } catch {
         setError('Failed to parse reentry approval event')
@@ -424,6 +468,10 @@ export function useSSE(
   }, [accessCode, quizIdStr, refreshProctorSnapshot, role, teamId])
 
   const disconnect = useCallback(() => {
+    if (reconnectTimeoutRef.current) {
+      clearTimeout(reconnectTimeoutRef.current)
+      reconnectTimeoutRef.current = null
+    }
     if (eventSourceRef.current) {
       eventSourceRef.current.close()
       eventSourceRef.current = null
@@ -435,7 +483,10 @@ export function useSSE(
   const reconnect = useCallback(() => {
     disconnect()
     reconnectAttemptsRef.current = 0
-    setTimeout(() => connect(), 500)
+    reconnectTimeoutRef.current = setTimeout(() => {
+      reconnectTimeoutRef.current = null
+      connect()
+    }, 500)
   }, [connect, disconnect])
 
   const submitAnswer = useCallback(
@@ -466,7 +517,7 @@ export function useSSE(
     async (command: SendCommandPayload) => {
       const response = await fetch(`/api/quiz/${quizIdStr}/command`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getProctorHeaders(resolveProctorPin()),
         credentials: 'include',
         body: JSON.stringify(command),
       })
@@ -477,7 +528,7 @@ export function useSSE(
       }
       return data
     },
-    [quizIdStr]
+    [quizIdStr, resolveProctorPin]
   )
 
   const reportViolation = useCallback(
@@ -507,7 +558,7 @@ export function useSSE(
     async (teamIdToKick: number | string, reason?: string) => {
       const response = await fetch(`/api/quiz/${quizIdStr}/kick`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getProctorHeaders(resolveProctorPin()),
         credentials: 'include',
         body: JSON.stringify({ teamId: String(teamIdToKick), reason: reason || 'Kicked by proctor' }),
       })
@@ -518,14 +569,14 @@ export function useSSE(
       }
       return data
     },
-    [quizIdStr]
+    [quizIdStr, resolveProctorPin]
   )
 
   const setAutoKickThreshold = useCallback(
     async (violationCount: number) => {
       const response = await fetch(`/api/quiz/${quizIdStr}/auto-kick-threshold`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getProctorHeaders(resolveProctorPin()),
         credentials: 'include',
         body: JSON.stringify({ violationCount }),
       })
@@ -536,14 +587,14 @@ export function useSSE(
       }
       return data
     },
-    [quizIdStr]
+    [quizIdStr, resolveProctorPin]
   )
 
   const approveReentry = useCallback(
     async (teamIdToApprove: number | string) => {
       const response = await fetch(`/api/quiz/${quizIdStr}/approve-reentry`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getProctorHeaders(resolveProctorPin()),
         credentials: 'include',
         body: JSON.stringify({ teamId: String(teamIdToApprove) }),
       })
@@ -557,7 +608,7 @@ export function useSSE(
       setKickedTeams((prev) => prev.filter((t) => t.id !== Number(teamIdToApprove)))
       return data
     },
-    [quizIdStr]
+    [quizIdStr, resolveProctorPin]
   )
 
   const navigateToQuestion = useCallback(async (questionIndex: number) => {
@@ -633,8 +684,7 @@ export function useSSE(
       connectRef.current()
     }
     return () => disconnectRef.current()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [kicked])
+  }, [kicked, quizIdStr, role, teamId, accessCode])
 
   return {
     connected,

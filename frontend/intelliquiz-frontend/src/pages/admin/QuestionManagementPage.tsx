@@ -6,19 +6,21 @@ import { Modal } from '../../components/common/Modal';
 import { Loader } from '../../components/common/Loader';
 import { ErrorBanner } from '../../components/common/ErrorBanner';
 
-interface Question {
-  id: number;
-  text: string;
-  difficulty: 'EASY' | 'MEDIUM' | 'HARD' | 'TIE_BREAKER';
-  position: number;
-  answers: Answer[];
-}
+import { type Question, type UpdateQuestionRequest } from '../../services/api';
 
-interface Answer {
-  id: number;
-  text: string;
-  isCorrect: boolean;
-}
+const OPTION_KEYS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
+
+const isOptionCorrect = (question: Question, optionText: string, idx: number): boolean => {
+  if (question.type === 'TRUE_FALSE') {
+    return (
+      question.correctKey === optionText ||
+      (question.correctKey === 'A' && idx === 0) ||
+      (question.correctKey === 'B' && idx === 1)
+    );
+  }
+  const key = OPTION_KEYS[idx] || String.fromCharCode(65 + idx);
+  return question.correctKey === key;
+};
 
 interface Quiz {
   id: number;
@@ -53,12 +55,20 @@ export default function QuestionManagementPage({
   const [previewQuestion, setPreviewQuestion] = useState<Question | null>(null);
   const [formData, setFormData] = useState<{
     text: string;
-    difficulty: 'EASY' | 'MEDIUM' | 'HARD' | 'TIE_BREAKER';
-    answers: { text: string; isCorrect: boolean }[];
+    type: Question['type'];
+    difficulty: Question['difficulty'];
+    correctKey: string;
+    points: number;
+    timeLimit: number;
+    options: string[];
   }>({
     text: '',
+    type: 'MULTIPLE_CHOICE',
     difficulty: 'MEDIUM',
-    answers: [],
+    correctKey: '',
+    points: 10,
+    timeLimit: 30,
+    options: [],
   });
 
   useEffect(() => {
@@ -97,23 +107,32 @@ export default function QuestionManagementPage({
   };
 
   const handleUpdateQuestion = async () => {
-    if (!selectedQuestion || !formData.text) {
+    if (!selectedQuestion || !formData.text.trim()) {
       setError('Question text is required');
       return;
     }
 
-    const hasCorrectAnswer = formData.answers.some(a => a.isCorrect);
-    if (!hasCorrectAnswer) {
+    if (!formData.correctKey.trim()) {
       setError('At least one answer must be marked as correct');
       return;
     }
+
+    const payload: UpdateQuestionRequest = {
+      text: formData.text,
+      type: formData.type,
+      difficulty: formData.difficulty,
+      correctKey: formData.correctKey,
+      points: formData.points,
+      timeLimit: formData.timeLimit,
+      options: formData.type === 'IDENTIFICATION' ? [] : formData.options,
+    };
 
     try {
       const response = await fetch(`/api/questions/${selectedQuestion.id}`, {
         method: 'PUT',
         credentials: 'include',
-          headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(formData),
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
       });
 
       if (!response.ok) throw new Error('Failed to update question');
@@ -153,8 +172,12 @@ export default function QuestionManagementPage({
     setSelectedQuestion(question);
     setFormData({
       text: question.text,
+      type: question.type ?? 'MULTIPLE_CHOICE',
       difficulty: question.difficulty,
-      answers: question.answers.map(a => ({ text: a.text, isCorrect: a.isCorrect })),
+      correctKey: question.correctKey ?? '',
+      points: question.points ?? 10,
+      timeLimit: question.timeLimit ?? 30,
+      options: Array.isArray(question.options) ? [...question.options] : [],
     });
     setShowEditModal(true);
   };
@@ -174,7 +197,7 @@ export default function QuestionManagementPage({
   };
 
   const sortedQuestions = useMemo(
-    () => [...questions].sort((left, right) => (left.position ?? left.id) - (right.position ?? right.id)),
+    () => [...questions].sort((left, right) => (left.orderIndex ?? left.id) - (right.orderIndex ?? right.id)),
     [questions],
   );
 
@@ -308,27 +331,38 @@ export default function QuestionManagementPage({
                   </div>
 
                   <div className="mt-4 space-y-2 rounded-2xl border border-[#ece3e6] bg-[#fcfbfa] p-4">
-                    <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#7b6f73]">Answer Options</p>
-                    {question.answers.map(answer => (
-                      <div 
-                        key={answer.id} 
-                        className={`flex items-center gap-3 rounded-xl border px-3 py-3 text-sm ${
-                          answer.isCorrect 
-                            ? 'border-[#d8e8d0] bg-[#f4faef]' 
-                            : 'border-[#e7dfe2] bg-white'
-                        }`}
-                      >
-                        <span className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-[11px] font-bold ${answer.isCorrect ? 'border-[#c9e0bc] bg-[#eaf5e2] text-[#2f6b1f]' : 'border-[#e7dfe2] bg-[#faf8f6] text-[#7b6f73]'}`}>
-                          {String.fromCharCode(65 + question.answers.findIndex((item) => item.id === answer.id))}
-                        </span>
-                        {answer.isCorrect && (
-                          <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-green-600 text-white text-xs"><Check className="h-3 w-3" /></span>
-                        )}
-                        <span className={answer.isCorrect ? 'font-semibold text-green-700' : 'text-gray-700'}>
-                          {answer.text}
-                        </span>
+                    <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#7b6f73]">
+                      {question.type === 'IDENTIFICATION' ? 'Accepted Answers' : 'Answer Options'}
+                    </p>
+                    {question.type === 'IDENTIFICATION' ? (
+                      <div className="rounded-xl border border-[#d8e8d0] bg-[#f4faef] px-3 py-3 text-sm font-semibold text-green-700">
+                        {(question.correctKey || '').split(/\r?\n/).filter(Boolean).join(', ') || 'No accepted answer set'}
                       </div>
-                    ))}
+                    ) : (
+                      (question.options || []).map((optionText, optIdx) => {
+                        const isCorrect = isOptionCorrect(question, optionText, optIdx);
+                        return (
+                          <div 
+                            key={optIdx} 
+                            className={`flex items-center gap-3 rounded-xl border px-3 py-3 text-sm ${
+                              isCorrect 
+                                ? 'border-[#d8e8d0] bg-[#f4faef]' 
+                                : 'border-[#e7dfe2] bg-white'
+                            }`}
+                          >
+                            <span className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-[11px] font-bold ${isCorrect ? 'border-[#c9e0bc] bg-[#eaf5e2] text-[#2f6b1f]' : 'border-[#e7dfe2] bg-[#faf8f6] text-[#7b6f73]'}`}>
+                              {OPTION_KEYS[optIdx] || String.fromCharCode(65 + optIdx)}
+                            </span>
+                            {isCorrect && (
+                              <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-green-600 text-white text-xs"><Check className="h-3 w-3" /></span>
+                            )}
+                            <span className={isCorrect ? 'font-semibold text-green-700' : 'text-gray-700'}>
+                              {optionText}
+                            </span>
+                          </div>
+                        );
+                      })
+                    )}
                   </div>
                 </div>
 
@@ -439,26 +473,36 @@ export default function QuestionManagementPage({
             <div>
               <p className="text-sm text-gray-500 mb-2">Answers:</p>
               <div className="space-y-2">
-                {previewQuestion.answers.map((answer) => (
-                  <div key={answer.id} className={`p-3 rounded border ${
-                    answer.isCorrect 
-                      ? 'bg-green-50 border-green-200' 
-                      : 'bg-gray-50 border-gray-200'
-                  }`}>
-                    <div className="flex items-center gap-2">
-                      <input 
-                        type="radio" 
-                        disabled
-                        defaultChecked={answer.isCorrect}
-                        className="w-4 h-4"
-                      />
-                      <span className={answer.isCorrect ? 'font-semibold text-green-700' : 'text-gray-700'}>
-                        {answer.text}
-                      </span>
-                      {answer.isCorrect && <span className="text-xs text-green-700 font-semibold ml-auto">Correct</span>}
-                    </div>
+                {previewQuestion.type === 'IDENTIFICATION' ? (
+                  <div className="p-3 rounded border bg-green-50 border-green-200 font-semibold text-green-700">
+                    {(previewQuestion.correctKey || '').split(/\r?\n/).filter(Boolean).join(', ') || 'No accepted answer set'}
                   </div>
-                ))}
+                ) : (
+                  (previewQuestion.options || []).map((optionText, optIdx) => {
+                    const isCorrect = isOptionCorrect(previewQuestion, optionText, optIdx);
+                    return (
+                      <div key={optIdx} className={`p-3 rounded border ${
+                        isCorrect 
+                          ? 'bg-green-50 border-green-200' 
+                          : 'bg-gray-50 border-gray-200'
+                      }`}>
+                        <div className="flex items-center gap-2">
+                          <input 
+                            type="radio" 
+                            disabled
+                            checked={isCorrect}
+                            readOnly
+                            className="w-4 h-4"
+                          />
+                          <span className={isCorrect ? 'font-semibold text-green-700' : 'text-gray-700'}>
+                            {optionText}
+                          </span>
+                          {isCorrect && <span className="text-xs text-green-700 font-semibold ml-auto">Correct</span>}
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
               </div>
             </div>
 
@@ -516,34 +560,49 @@ export default function QuestionManagementPage({
 
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">
-                Answers * (mark correct)
+                {formData.type === 'IDENTIFICATION' ? 'Accepted Answers * (one per line)' : 'Answers * (mark correct)'}
               </label>
-              <div className="space-y-2">
-                {formData.answers.map((answer, idx) => (
-                  <div key={idx} className="flex gap-2">
-                    <input
-                      type="checkbox"
-                      checked={answer.isCorrect}
-                      onChange={(e) => {
-                        const newAnswers = [...formData.answers];
-                        newAnswers[idx].isCorrect = e.target.checked;
-                        setFormData({ ...formData, answers: newAnswers });
-                      }}
-                      className="mt-2 w-4 h-4 cursor-pointer"
-                    />
-                    <input
-                      type="text"
-                      value={answer.text}
-                      onChange={(e) => {
-                        const newAnswers = [...formData.answers];
-                        newAnswers[idx].text = e.target.value;
-                        setFormData({ ...formData, answers: newAnswers });
-                      }}
-                      className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    />
-                  </div>
-                ))}
-              </div>
+              {formData.type === 'IDENTIFICATION' ? (
+                <textarea
+                  value={formData.correctKey}
+                  onChange={(e) => setFormData({ ...formData, correctKey: e.target.value })}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  rows={3}
+                />
+              ) : (
+                <div className="space-y-2">
+                  {formData.options.map((optionText, idx) => {
+                    const key = formData.type === 'TRUE_FALSE'
+                      ? optionText
+                      : (OPTION_KEYS[idx] || String.fromCharCode(65 + idx));
+                    const isCorrect = formData.type === 'TRUE_FALSE'
+                      ? (formData.correctKey === optionText || (formData.correctKey === 'A' && idx === 0) || (formData.correctKey === 'B' && idx === 1))
+                      : formData.correctKey === key;
+                    return (
+                      <div key={idx} className="flex gap-2">
+                        <input
+                          type="radio"
+                          name="correctOption"
+                          checked={isCorrect}
+                          onChange={() => setFormData({ ...formData, correctKey: key })}
+                          className="mt-2 w-4 h-4 cursor-pointer"
+                        />
+                        <input
+                          type="text"
+                          value={optionText}
+                          disabled={formData.type === 'TRUE_FALSE'}
+                          onChange={(e) => {
+                            const newOptions = [...formData.options];
+                            newOptions[idx] = e.target.value;
+                            setFormData({ ...formData, options: newOptions });
+                          }}
+                          className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             <div className="flex gap-3 pt-4">

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 
 interface QuestionEditorProps {
-  onSave?: (question: any) => void;
+  onSave?: (question: { question: string; options: string[] }) => void;
 }
 
 export const QuestionEditor: React.FC<QuestionEditorProps> = ({ onSave }) => {

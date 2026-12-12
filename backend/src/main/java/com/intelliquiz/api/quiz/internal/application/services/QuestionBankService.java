@@ -16,6 +16,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Objects;
 
 /**
  * Application service for Question Bank CRUD and ownership enforcement.
@@ -81,7 +82,7 @@ public class QuestionBankService {
     public QuestionBankItem getBankItem(Long itemId, Long userId) {
         QuestionBankItem item = questionBankRepository.findById(itemId)
                 .orElseThrow(() -> new EntityNotFoundException("QuestionBankItem", itemId));
-        if (!item.getOwnerUserId().equals(userId)) {
+        if (!Objects.equals(item.getOwnerUserId(), userId)) {
             throw new AccessDeniedException("You do not own this question bank item");
         }
         return item;
@@ -109,7 +110,7 @@ public class QuestionBankService {
         if (quiz.getStatus() == com.intelliquiz.api.shared.enums.QuizStatus.ARCHIVED) {
             throw new IllegalArgumentException("Quiz is done and questions can no longer be edited");
         }
-        if (role != SystemRole.SUPER_ADMIN && !quiz.getCreatedByUserId().equals(userId)) {
+        if (role != SystemRole.SUPER_ADMIN && !Objects.equals(quiz.getCreatedByUserId(), userId)) {
             throw new AccessDeniedException("You do not have access to this quiz");
         }
 
@@ -131,8 +132,8 @@ public class QuestionBankService {
         Quiz quiz = quizRepository.findById(quizId)
                 .orElseThrow(() -> new EntityNotFoundException("Quiz", quizId));
 
-        // Get existing bank items sourced from this quiz to avoid duplicates
-        List<QuestionBankItem> existing = questionBankRepository.findBySourceQuizId(quizId);
+        // Get existing bank items sourced from this quiz for this owner to avoid duplicates
+        List<QuestionBankItem> existing = questionBankRepository.findByOwnerUserIdAndSourceQuizId(examinerId, quizId);
         java.util.Set<Long> existingSourceIds = existing.stream()
                 .map(QuestionBankItem::getSourceQuestionId)
                 .filter(java.util.Objects::nonNull)
@@ -159,7 +160,7 @@ public class QuestionBankService {
         if (quiz.getStatus() == com.intelliquiz.api.shared.enums.QuizStatus.ARCHIVED) {
             throw new IllegalArgumentException("Quiz is done and questions can no longer be edited");
         }
-        if (role != SystemRole.SUPER_ADMIN && !quiz.getCreatedByUserId().equals(userId)) {
+        if (role != SystemRole.SUPER_ADMIN && !Objects.equals(quiz.getCreatedByUserId(), userId)) {
             throw new AccessDeniedException("You do not have access to this quiz");
         }
 
@@ -168,7 +169,7 @@ public class QuestionBankService {
 
         List<Question> created = new java.util.ArrayList<>();
         for (QuestionBankItem bankItem : bankItems) {
-            if (!bankItem.getOwnerUserId().equals(userId)) {
+            if (!Objects.equals(bankItem.getOwnerUserId(), userId)) {
                 throw new AccessDeniedException("You do not own bank item " + bankItem.getId());
             }
             Question question = bankItem.toQuizQuestion(quiz, nextIndex++);

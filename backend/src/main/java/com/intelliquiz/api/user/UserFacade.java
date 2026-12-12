@@ -7,6 +7,7 @@ import com.intelliquiz.api.user.internal.domain.entities.User;
 import com.intelliquiz.api.user.internal.domain.ports.UserRepository;
 import com.intelliquiz.api.shared.enums.AdminPermission;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Optional;
@@ -30,6 +31,7 @@ public class UserFacade {
     /**
      * Get read-only user info by username.
      */
+    @Transactional(readOnly = true)
     public UserInfoDto getUserByUsername(String username) {
         User user = userManagementService.getAdminByUsername(username);
         return new UserInfoDto(user.getId(), user.getUsername(), user.getSystemRole());
@@ -38,6 +40,7 @@ public class UserFacade {
     /**
      * Get read-only user info by ID.
      */
+    @Transactional(readOnly = true)
     public UserInfoDto getUserById(Long userId) {
         User user = userManagementService.getAdmin(userId);
         return new UserInfoDto(user.getId(), user.getUsername(), user.getSystemRole());
@@ -46,6 +49,7 @@ public class UserFacade {
     /**
      * Check if a user has a specific permission for a quiz.
      */
+    @Transactional(readOnly = true)
     public boolean hasPermission(Long userId, Long quizId, AdminPermission permission) {
         User user = userManagementService.getAdmin(userId);
         return user.hasPermissionFor(quizId, permission);
@@ -54,6 +58,7 @@ public class UserFacade {
     /**
      * Check if a user is a super admin.
      */
+    @Transactional(readOnly = true)
     public boolean isSuperAdmin(Long userId) {
         User user = userManagementService.getAdmin(userId);
         return user.isSuperAdmin();
@@ -89,6 +94,7 @@ public class UserFacade {
     /**
      * Check if a user has access to a specific quiz (any assignment).
      */
+    @Transactional(readOnly = true)
     public boolean hasAccessToQuiz(Long userId, Long quizId) {
         User user = userManagementService.getAdmin(userId);
         if (user.isSuperAdmin()) {
@@ -101,6 +107,7 @@ public class UserFacade {
     /**
      * Get all quiz IDs the user has access to.
      */
+    @Transactional(readOnly = true)
     public List<Long> getAccessibleQuizIds(Long userId) {
         User user = userManagementService.getAdmin(userId);
         return user.getAccessibleQuizIds();

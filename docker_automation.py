@@ -114,6 +114,8 @@ def should_rebuild(changed_files: List[str], rebuild_patterns: List[str] = None,
         return False
     
     for filepath in changed_files:
+        if any(file_matches_pattern(filepath, sp) for sp in skip_patterns):
+            continue
         for pattern in rebuild_patterns:
             if file_matches_pattern(filepath, pattern):
                 return True
@@ -133,6 +135,7 @@ class DockerAutomation:
         self.config = AutomationConfig(project_root=self.project_root)
         self.os_type = platform.system()
         self.logger = self._setup_logging()
+        self.compose_cmd: List[str] = ["docker", "compose"]
     
     def _setup_logging(self) -> logging.Logger:
         """Setup logging (console only, no file)"""
@@ -254,18 +257,20 @@ class DockerAutomation:
             return False
     
     def check_docker_compose(self) -> bool:
-        """Check if Docker Compose is installed"""
+        """Check if Docker Compose (v2 plugin or v1 standalone) is installed"""
         print("Checking Docker Compose... ", end="", flush=True)
-        success, output = self.run_command(["docker-compose", "--version"], capture=True)
-        
-        if success:
-            version = output.split('\n')[0] if output else "unknown"
-            print(f"✓ ({version.strip()})")
-            return True
-        else:
-            print("✗")
-            self.print_error("Docker Compose not found. Please install Docker Desktop.")
-            return False
+        for cmd in (["docker", "compose"], ["docker-compose"]):
+            success, output = self.run_command(cmd + ["version"], capture=True)
+            if not success:
+                success, output = self.run_command(cmd + ["--version"], capture=True)
+            if success:
+                self.compose_cmd = cmd
+                version = output.split('\n')[0] if output else "unknown"
+                print(f"✓ ({version.strip()})")
+                return True
+        print("✗")
+        self.print_error("Docker Compose not found. Please install Docker Desktop.")
+        return False
     
     def check_prerequisites(self) -> bool:
         """Check all Docker prerequisites"""
@@ -289,9 +294,9 @@ class DockerAutomation:
         start_time = datetime.now()
         self.print_step(2, "Stopping containers...")
         
-        # Use docker-compose down WITHOUT -v to preserve volumes
+        # Use docker compose down WITHOUT -v to preserve volumes
         success, output = self.run_command(
-            ["docker-compose", "down"],
+            self.compose_cmd + ["down"],
             capture=False
         )
         
@@ -312,7 +317,7 @@ class DockerAutomation:
         print("    Building backend image...")
         
         success, output = self.run_command(
-            ["docker-compose", "build"],
+            self.compose_cmd + ["build"],
             capture=False
         )
         
@@ -334,7 +339,7 @@ class DockerAutomation:
         print("    Starting Backend (port 8090)...")
         
         success, output = self.run_command(
-            ["docker-compose", "up", "-d"],
+            self.compose_cmd + ["up", "-d"],
             capture=False
         )
         

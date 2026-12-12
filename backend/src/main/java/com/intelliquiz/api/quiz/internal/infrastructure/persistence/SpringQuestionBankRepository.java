@@ -27,4 +27,7 @@ public interface SpringQuestionBankRepository extends JpaRepository<QuestionBank
 
     @EntityGraph(attributePaths = "options")
     List<QuestionBankItem> findBySourceQuizId(Long sourceQuizId);
+
+    @EntityGraph(attributePaths = "options")
+    List<QuestionBankItem> findByOwnerUserIdAndSourceQuizId(Long ownerUserId, Long sourceQuizId);
 }

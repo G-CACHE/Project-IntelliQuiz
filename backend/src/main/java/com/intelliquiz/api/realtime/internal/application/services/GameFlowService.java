@@ -380,24 +380,7 @@ public class GameFlowService {
         List<TeamInfoDto> leaderboard = teamFacade.getTeamsByQuiz(quizId).stream()
                 .sorted(Comparator.comparingInt(TeamInfoDto::totalScore).reversed())
                 .toList();
-        List<TeamResult> scoreboard = leaderboard.stream()
-                .map(team -> {
-                    int rank = leaderboard.indexOf(team) + 1;
-                    boolean isTied = leaderboard.stream()
-                            .filter(t -> t.totalScore() == team.totalScore())
-                            .count() > 1;
-                    return new TeamResult(
-                            team.id(),
-                            team.name(),
-                            null,
-                            false,
-                            0,
-                            team.totalScore(),
-                            rank,
-                            isTied
-                    );
-                })
-                .toList();
+        List<TeamResult> scoreboard = buildRankedScoreboard(leaderboard);
         
         sessionManager.setCurrentState(quizId, GameState.ROUND_SUMMARY);
         broadcastService.broadcastGameState(quizId, GameStateMessage.roundSummary(quizId, "ROUND"));
@@ -547,10 +530,21 @@ public class GameFlowService {
         submissionFacade.submitAnswer(teamId, questionId, answer);
         logger.debug("Submitted answer for team {} question {}", teamId, questionId);
         
+        // Track submitted teams, CLASS answered questions, and host notifications
+        recordTeamSubmission(quizId, teamId, questionId);
+    }
+
+    /**
+     * Records submission bookkeeping and notifies host/proctors.
+     * Shared by both WebSocket and REST submission endpoints.
+     */
+    public void recordTeamSubmission(Long quizId, Long teamId, Long questionId) {
+        NavigationMode navMode = sessionManager.getNavigationMode(quizId);
+
         // Track submitted teams
         Set<Long> submitted = submittedTeams.computeIfAbsent(quizId, k -> ConcurrentHashMap.newKeySet());
         boolean isFirstSubmission = submitted.add(teamId);
-        
+
         // Send confirmation to participant
         broadcastService.sendSubmissionConfirmation(quizId, teamId, questionId);
 
@@ -564,7 +558,7 @@ public class GameFlowService {
                 }
             }
         }
-        
+
         // Notify host on first submission, and always in Class mode so early-submit actions are reflected.
         if (isFirstSubmission || navMode == NavigationMode.CLASS) {
             broadcastService.notifyTeamSubmitted(quizId, teamId);
@@ -575,7 +569,7 @@ public class GameFlowService {
             }
 
             int connectedTeams = sessionManager.getConnectedTeamCount(quizId);
-            if (submitted.size() >= connectedTeams) {
+            if (connectedTeams > 0 && submitted.size() >= connectedTeams) {
                 broadcastService.notifyAllSubmitted(quizId, connectedTeams);
             }
         }
@@ -683,12 +677,17 @@ public class GameFlowService {
      * Broadcasts all questions and starts global timer if configured.
      */
     private void activateClassQuiz(Long quizId, int globalTimeLimitSeconds) {
-        sessionManager.setCurrentState(quizId, GameState.ACTIVE);
-        
         List<QuestionInfoDto> questions = quizFacade.getOrderedQuestions(quizId);
+        if (questions.isEmpty()) {
+            logger.warn("Cannot activate CLASS quiz {}: quiz has no questions", quizId);
+            endQuiz(quizId);
+            return;
+        }
 
-    // CLASS mode always allows participant navigation
-    sessionManager.setParticipantNavigationEnabled(quizId, true);
+        sessionManager.setCurrentState(quizId, GameState.ACTIVE);
+
+        // CLASS mode always allows participant navigation
+        sessionManager.setParticipantNavigationEnabled(quizId, true);
 
         // Broadcast all questions (JIT — no correctKey)
         List<QuestionPayload> allQuestions = questions.stream()
@@ -790,17 +789,7 @@ public class GameFlowService {
         List<TeamInfoDto> leaderboard = teamFacade.getTeamsByQuiz(quizId).stream()
                 .sorted(Comparator.comparingInt(TeamInfoDto::totalScore).reversed())
                 .toList();
-        List<TeamResult> finalScoreboard = leaderboard.stream()
-                .map(team -> {
-                    int rank = leaderboard.indexOf(team) + 1;
-                    boolean isTied = leaderboard.stream()
-                            .filter(t -> t.totalScore() == team.totalScore()).count() > 1;
-                    return new TeamResult(
-                            team.id(), team.name(), null, false, 0,
-                            team.totalScore(), rank, isTied
-                    );
-                })
-                .toList();
+        List<TeamResult> finalScoreboard = buildRankedScoreboard(leaderboard);
         
         sessionManager.setCurrentState(quizId, GameState.ENDED);
         broadcastService.broadcastGameState(quizId, GameStateMessage.ended(quizId));
@@ -842,8 +831,10 @@ public class GameFlowService {
         
         // Broadcast proper ACTIVE state with current question data
         int questionIndex = sessionManager.getCurrentQuestionIndex(quizId);
-        List<QuestionInfoDto> questions = quizFacade.getOrderedQuestions(quizId);
-        if (questionIndex < questions.size()) {
+        List<QuestionInfoDto> questions = navMode == NavigationMode.TOURNAMENT
+                ? getTournamentQuestions(quizId)
+                : quizFacade.getOrderedQuestions(quizId);
+        if (questionIndex >= 0 && questionIndex < questions.size()) {
             QuestionInfoDto question = questions.get(questionIndex);
             QuestionPayload payload = QuestionPayload.fromDto(question);
             sessionManager.setCurrentState(quizId, GameState.ACTIVE);
@@ -854,5 +845,35 @@ public class GameFlowService {
         }
         
         logger.info("Resumed quiz {}", quizId);
+    }
+
+    /**
+     * Builds a scoreboard using standard competition ranking (1, 1, 3) for ties.
+     */
+    private List<TeamResult> buildRankedScoreboard(List<TeamInfoDto> sortedLeaderboard) {
+        List<TeamResult> ranked = new ArrayList<>(sortedLeaderboard.size());
+        int currentRank = 1;
+        Integer previousScore = null;
+        for (int i = 0; i < sortedLeaderboard.size(); i++) {
+            TeamInfoDto team = sortedLeaderboard.get(i);
+            if (previousScore != null && team.totalScore() < previousScore) {
+                currentRank = i + 1;
+            }
+            previousScore = team.totalScore();
+            boolean isTied = sortedLeaderboard.stream()
+                    .filter(t -> t.totalScore() == team.totalScore())
+                    .count() > 1;
+            ranked.add(new TeamResult(
+                    team.id(),
+                    team.name(),
+                    null,
+                    false,
+                    0,
+                    team.totalScore(),
+                    currentRank,
+                    isTied
+            ));
+        }
+        return ranked;
     }
 }

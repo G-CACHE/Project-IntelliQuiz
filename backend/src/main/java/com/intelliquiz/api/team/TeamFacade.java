@@ -5,6 +5,7 @@ import com.intelliquiz.api.team.internal.application.services.TeamRegistrationSe
 import com.intelliquiz.api.team.internal.domain.entities.Team;
 import com.intelliquiz.api.team.internal.domain.ports.TeamRepository;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Optional;
@@ -73,8 +74,9 @@ public class TeamFacade {
     }
 
     /**
-     * Adds points to a team's score.
+     * Adds points to a team's score transactionally.
      */
+    @Transactional
     public void addPoints(Long teamId, int points) {
         teamRepository.findById(teamId).ifPresent(team -> {
             team.addPoints(points);
@@ -93,6 +95,7 @@ public class TeamFacade {
     /**
      * Binds/updates browser device ID to the given team for seamless rejoin.
      */
+    @Transactional
     public void bindDeviceId(Long teamId, String deviceId) {
         teamRepository.findById(teamId).ifPresent(team -> {
             team.setDeviceId(deviceId);

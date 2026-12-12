@@ -1,8 +1,50 @@
+import { getProctorSession } from './sessionStorage';
+
 // IntelliQuiz API Service
 // Cookie-only auth: every request sends credentials (HttpOnly cookie) automatically.
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '';
 
 const JSON_HEADERS: HeadersInit = { 'Content-Type': 'application/json' };
+
+export class ApiError extends Error {
+  status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
+export const getStoredProctorPin = (): string | null => {
+  const proctorSession = getProctorSession();
+  if (proctorSession?.proctorPin) {
+    return proctorSession.proctorPin;
+  }
+
+  for (const key of ['proctor_session', 'host_session']) {
+    try {
+      const raw = sessionStorage.getItem(key);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw) as { proctorPin?: string; pin?: string };
+      const pin = parsed.proctorPin || parsed.pin;
+      if (pin) return pin;
+    } catch {
+      // Ignore malformed storage entries
+    }
+  }
+
+  return null;
+};
+
+export const getProctorHeaders = (explicitPin?: string): Record<string, string> => {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const pin = explicitPin || getStoredProctorPin();
+  if (pin) {
+    headers['X-Proctor-Pin'] = pin;
+  }
+  return headers;
+};
 
 /**
  * Thin wrapper around fetch that always sends credentials (cookies).
@@ -17,14 +59,16 @@ const handleResponse = async <T>(response: Response): Promise<T> => {
       try {
         const parsed = JSON.parse(errorText) as { message?: string; errorMessage?: string; error?: string };
         const msg = parsed.message || parsed.errorMessage || parsed.error;
-        if (msg) throw new Error(msg);
+        if (msg) throw new ApiError(msg, response.status);
       } catch (e) {
-        if (e instanceof Error && e.message !== errorText) throw e;
+        if (e instanceof ApiError) throw e;
       }
       // Use raw text only if it looks human-readable (not a JSON blob)
-      if (!errorText.startsWith('{') && !errorText.startsWith('[')) throw new Error(errorText);
+      if (!errorText.startsWith('{') && !errorText.startsWith('[')) {
+        throw new ApiError(errorText, response.status);
+      }
     }
-    throw new Error(`Request failed (HTTP ${response.status}). Please try again.`);
+    throw new ApiError(`Request failed (HTTP ${response.status}). Please try again.`, response.status);
   }
 
   if (response.status === 204 || response.status === 205) {
@@ -225,11 +269,11 @@ export const quizzesApi = {
     return handleResponse<Quiz>(response);
   },
 
-  getActive: async () => {
+  getActive: async (): Promise<Quiz | null> => {
     const response = await apiFetch(`${API_BASE_URL}/api/quizzes/active`, {
       headers: JSON_HEADERS,
     });
-    return handleResponse<Quiz>(response);
+    return handleResponse<Quiz | null>(response);
   },
 
   create: async (data: CreateQuizRequest) => {
@@ -304,7 +348,7 @@ export const quizControlApi = {
   start: async (quizId: number) => {
     const response = await apiFetch(`${API_BASE_URL}/api/quiz/${quizId}/start`, {
       method: 'POST',
-      headers: JSON_HEADERS,
+      headers: getProctorHeaders(),
     });
     return handleResponse<CommandResponse>(response);
   },
@@ -312,7 +356,7 @@ export const quizControlApi = {
   command: async (quizId: number, command: CommandMessage) => {
     const response = await apiFetch(`${API_BASE_URL}/api/quiz/${quizId}/command`, {
       method: 'POST',
-      headers: JSON_HEADERS,
+      headers: getProctorHeaders(),
       body: JSON.stringify(command),
     });
     return handleResponse<CommandResponse>(response);
@@ -320,7 +364,7 @@ export const quizControlApi = {
 
   state: async (quizId: number) => {
     const response = await apiFetch(`${API_BASE_URL}/api/quiz/${quizId}/state`, {
-      headers: JSON_HEADERS,
+      headers: getProctorHeaders(),
     });
     return handleResponse<QuizRuntimeState>(response);
   },
@@ -506,7 +550,7 @@ export const violationApi = {
     }
     const query = params.toString();
     const response = await apiFetch(`${API_BASE_URL}/api/quiz/${quizId}/violations${query ? `?${query}` : ''}`, {
-      headers: JSON_HEADERS,
+      headers: getProctorHeaders(),
     });
     return handleResponse<ViolationLogRecord[]>(response);
   },
@@ -514,7 +558,7 @@ export const violationApi = {
   resetTeamDevice: async (quizId: number, teamId: number): Promise<{ status: string; message: string }> => {
     const response = await apiFetch(`${API_BASE_URL}/api/quiz/${quizId}/reset-device`, {
       method: 'POST',
-      headers: JSON_HEADERS,
+      headers: getProctorHeaders(),
       body: JSON.stringify({ teamId: String(teamId) }),
     });
     return handleResponse<{ status: string; message: string }>(response);
@@ -642,8 +686,9 @@ export interface Submission {
   id: number;
   teamId: number;
   questionId: number;
-  answerId: number;
+  submittedAnswer: string;
   isCorrect: boolean;
+  awardedPoints: number;
   submittedAt: string;
 }
 
@@ -661,7 +706,7 @@ export interface ParticipantQuestionResult {
 export interface SubmitAnswerRequest {
   teamId: number;
   questionId: number;
-  answerId: number;
+  answer: string;
 }
 
 export interface BackupRecord {
@@ -678,7 +723,7 @@ export interface BackupRecord {
 export interface QuizAssignment {
   id: number;
   quizId: number;
-  quizTitle: string;
+  quizTitle: string | null;
   permissions: string[];
 }
 
@@ -894,7 +939,7 @@ export interface KickMessage {
 }
 
 export interface ThresholdMessage {
-  threshold: number;
+  violationCount: number;
 }
 
 export interface NavigateMessage {

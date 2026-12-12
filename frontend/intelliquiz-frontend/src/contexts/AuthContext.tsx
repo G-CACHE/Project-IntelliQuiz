@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useState, useEffect, useRef, type ReactNode } from 'react';
-import { type QuizAssignment, PERMISSIONS, currentUserApi, authApi } from '../services/api';
+import { ApiError, type QuizAssignment, type User, PERMISSIONS, currentUserApi, authApi } from '../services/api';
 
 interface AuthContextType {
   role: string | null;
@@ -34,12 +34,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [username, setUsername] = useState<string | null>(null);
   const [assignments, setAssignments] = useState<QuizAssignment[]>([]);
   const [loading, setLoading] = useState(true);
-  // Prevent concurrent refresh attempts
-  const refreshingRef = useRef(false);
+  // Share a single in-flight refresh promise across concurrent auth checks
+  const refreshPromiseRef = useRef<Promise<void> | null>(null);
 
   const shouldAttemptBackendAuth = () => {
     const path = window.location.pathname;
-    const isAdminRoute = path.startsWith('/admin') || path.startsWith('/superadmin') || path === '/login';
+    const isAdminRoute = path.startsWith('/admin') || path.startsWith('/superadmin') || path === '/login' || path === '/portal';
     const hasAuthHint = Boolean(localStorage.getItem('role') || localStorage.getItem('username'));
     return isAdminRoute || hasAuthHint;
   };
@@ -54,53 +54,62 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAssignments([]);
   }, []);
 
+  const applyAuthenticatedUser = async (user: User) => {
+    const previousUsername = localStorage.getItem('username');
+
+    // Switching accounts in the same tab should never inherit stale assignments.
+    if (previousUsername && previousUsername !== user.username) {
+      setAssignments([]);
+    }
+
+    setRole(user.role);
+    setUsername(user.username);
+    localStorage.setItem('role', user.role);
+    localStorage.setItem('username', user.username);
+    localStorage.setItem('userId', String(user.id));
+
+    // Fetch assignments if user is ADMIN
+    if (user.role === 'ADMIN') {
+      const freshAssignments = await currentUserApi.getMyAssignments();
+      setAssignments(freshAssignments);
+      localStorage.setItem('assignments', JSON.stringify(freshAssignments));
+    } else {
+      // Super admins don't need assignments - they have full access
+      setAssignments([]);
+      localStorage.removeItem('assignments');
+    }
+  };
+
   // Function to refresh auth state from backend
   const refreshAuth = async () => {
     try {
-      const previousUsername = localStorage.getItem('username');
-
       // Fetch current user info from backend (cookie sent automatically)
       const user = await currentUserApi.getMe();
-
-      // Switching accounts in the same tab should never inherit stale assignments.
-      if (previousUsername && previousUsername !== user.username) {
-        setAssignments([]);
-      }
-
-      setRole(user.role);
-      setUsername(user.username);
-      localStorage.setItem('role', user.role);
-      localStorage.setItem('username', user.username);
-      localStorage.setItem('userId', String(user.id));
-
-      // Fetch assignments if user is ADMIN
-      if (user.role === 'ADMIN' || user.role === 'ADMIN') {
-        const freshAssignments = await currentUserApi.getMyAssignments();
-        setAssignments(freshAssignments);
-        localStorage.setItem('assignments', JSON.stringify(freshAssignments));
-      } else {
-        // Super admins don't need assignments - they have full access
-        setAssignments([]);
-        localStorage.removeItem('assignments');
-      }
+      await applyAuthenticatedUser(user);
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      if (message.includes('HTTP 401') || message.includes('HTTP 403')) {
+      const isUnauthorized =
+        (err instanceof ApiError && (err.status === 401 || err.status === 403)) ||
+        (err instanceof Error && (err.message.includes('HTTP 401') || err.message.includes('HTTP 403')));
+
+      if (isUnauthorized) {
         // Access token expired — attempt silent refresh via refresh token cookie
-        if (!refreshingRef.current) {
-          refreshingRef.current = true;
-          try {
-            await authApi.refresh();
-            // Refresh succeeded — retry fetching user info
-            refreshingRef.current = false;
-            await refreshAuth();
-            return;
-          } catch {
-            // Refresh token also invalid/expired — user must log in again
-            console.log('[AuthContext] Refresh token invalid. Session ended.');
-          } finally {
-            refreshingRef.current = false;
-          }
+        if (!refreshPromiseRef.current) {
+          refreshPromiseRef.current = authApi.refresh()
+            .then(() => undefined)
+            .finally(() => {
+              refreshPromiseRef.current = null;
+            });
+        }
+
+        try {
+          await refreshPromiseRef.current;
+          // Refresh succeeded — retry fetching user info directly without recursing
+          const user = await currentUserApi.getMe();
+          await applyAuthenticatedUser(user);
+          return;
+        } catch {
+          // Refresh token also invalid/expired — user must log in again
+          console.log('[AuthContext] Refresh token invalid. Session ended.');
         }
         console.log('[AuthContext] No active authenticated session.');
       } else {
@@ -202,11 +211,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const canViewQuiz = (quizId: number, createdByUserId?: number): boolean => {
-    // Fallback for legacy/partial payloads where creator id is omitted.
-    if ((role === 'ADMIN') && (createdByUserId === undefined || createdByUserId === null)) {
-      return true;
-    }
-
     // Check if user is the quiz creator (admins/examiners own their quizzes)
     if (createdByUserId && (role === 'ADMIN')) {
       const myId = localStorage.getItem('userId');
@@ -218,11 +222,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const canEditQuiz = (quizId: number, createdByUserId?: number): boolean => {
-    // Fallback for legacy/partial payloads where creator id is omitted.
-    if ((role === 'ADMIN') && (createdByUserId === undefined || createdByUserId === null)) {
-      return true;
-    }
-
     // Check if user is the quiz creator (admins/examiners own their quizzes)
     if (createdByUserId && (role === 'ADMIN')) {
       const myId = localStorage.getItem('userId');
@@ -234,11 +233,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const canManageTeams = (quizId: number, createdByUserId?: number): boolean => {
-    // Fallback for legacy/partial payloads where creator id is omitted.
-    if ((role === 'ADMIN') && (createdByUserId === undefined || createdByUserId === null)) {
-      return true;
-    }
-
     // Check if user is the quiz creator (admins/examiners own their quizzes)
     if (createdByUserId && (role === 'ADMIN')) {
       const myId = localStorage.getItem('userId');
@@ -250,11 +244,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const canHostGame = (quizId: number, createdByUserId?: number): boolean => {
-    // Fallback for legacy/partial payloads where creator id is omitted.
-    if ((role === 'ADMIN') && (createdByUserId === undefined || createdByUserId === null)) {
-      return true;
-    }
-
     // Check if user is the quiz creator (admins/examiners own their quizzes)
     if (createdByUserId && (role === 'ADMIN')) {
       const myId = localStorage.getItem('userId');

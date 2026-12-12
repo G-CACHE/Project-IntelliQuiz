@@ -17,9 +17,9 @@ export function useQuizzes() {
     if (!activeQuizQuery.isSuccess) return;
 
     const active = activeQuizQuery.data;
-    queryClient.setQueryData(queryKeys.quizzes, (old: any) => {
+    queryClient.setQueryData<Quiz[]>(queryKeys.quizzes, (old) => {
       if (!old || !Array.isArray(old)) return old;
-      return old.map((q: any) => {
+      return old.map((q) => {
         if (active && q.id === active.id) {
           return { ...q, status: 'ACTIVE', isLiveSession: true };
         }
@@ -98,9 +98,9 @@ export function useQuizStatusChange() {
     },
     onSuccess: (updatedQuiz: Quiz, { id, action }) => {
       queryClient.setQueryData(queryKeys.quiz(id), updatedQuiz);
-      queryClient.setQueryData(queryKeys.quizzes, (old: any) => {
+      queryClient.setQueryData<Quiz[]>(queryKeys.quizzes, (old) => {
         if (!old || !Array.isArray(old)) return old;
-        return old.map((quiz: Quiz) => (quiz.id === updatedQuiz.id ? { ...quiz, ...updatedQuiz } : quiz));
+        return old.map((quiz) => (quiz.id === updatedQuiz.id ? { ...quiz, ...updatedQuiz } : quiz));
       });
 
       if (action === 'activate') {

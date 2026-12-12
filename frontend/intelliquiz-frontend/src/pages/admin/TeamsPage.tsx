@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { BiGroup, BiPlus, BiTrash, BiRefresh, BiSearch, BiX, BiErrorCircle, BiCopy, BiCheck } from 'react-icons/bi';
 import { teamsApi, quizzesApi, type Team, type Quiz } from '../../services/api';
@@ -11,7 +11,7 @@ export default function AdminTeamsPage() {
   const [searchParams] = useSearchParams();
   const preselectedQuizId = searchParams.get('quizId');
   const [teams, setTeams] = useState<Team[]>([]);
-  const [quizzes, setQuizzes] = useState<Quiz[]>([]);
+  const [allQuizzes, setAllQuizzes] = useState<Quiz[]>([]);
   const [selectedQuizId, setSelectedQuizId] = useState<number>(preselectedQuizId ? parseInt(preselectedQuizId) : 0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -22,25 +22,27 @@ export default function AdminTeamsPage() {
   const [selectedTeam, setSelectedTeam] = useState<Team | null>(null);
   const [teamName, setTeamName] = useState('');
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
-  const { assignments, isSuperAdmin } = useAuth();
+  const { assignments, isSuperAdmin, loading: authLoading } = useAuth();
 
-  useEffect(() => { loadQuizzes(); }, []);
+  const quizzes = useMemo(() => {
+    if (isSuperAdmin()) return allQuizzes;
+    const quizIdsWithTeamPermission = assignments
+      .filter((a) => a.permissions.includes('CAN_MANAGE_TEAMS'))
+      .map((a) => a.quizId);
+    return allQuizzes.filter((q) => quizIdsWithTeamPermission.includes(q.id));
+  }, [allQuizzes, assignments, isSuperAdmin]);
+
+  useEffect(() => {
+    if (!authLoading) {
+      loadQuizzes();
+    }
+  }, [authLoading]);
   useEffect(() => { if (selectedQuizId) loadTeams(); else setTeams([]); }, [selectedQuizId]);
 
   const loadQuizzes = async () => {
     try {
-      const allQuizzes = await quizzesApi.getAll();
-      
-      // Filter quizzes based on user's CAN_MANAGE_TEAMS permission (unless super admin)
-      let filteredQuizzes = allQuizzes;
-      if (!isSuperAdmin()) {
-        const quizIdsWithTeamPermission = assignments
-          .filter(a => a.permissions.includes('CAN_MANAGE_TEAMS'))
-          .map(a => a.quizId);
-        filteredQuizzes = allQuizzes.filter(q => quizIdsWithTeamPermission.includes(q.id));
-      }
-      
-      setQuizzes(filteredQuizzes);
+      const fetchedQuizzes = await quizzesApi.getAll();
+      setAllQuizzes(fetchedQuizzes);
       if (preselectedQuizId) setSelectedQuizId(parseInt(preselectedQuizId));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load quizzes');

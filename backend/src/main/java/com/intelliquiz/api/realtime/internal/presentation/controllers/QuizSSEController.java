@@ -49,6 +49,7 @@ public class QuizSSEController {
     private final QuizBroadcastService quizBroadcastService;
     private final TeamFacade teamFacade;
     private final ProctorSessionService proctorSessionService;
+    private final RealtimeAuthHelper realtimeAuthHelper;
 
     public record ParticipantAccessCheckResponse(boolean allowed, String message) {}
 
@@ -76,7 +77,8 @@ public class QuizSSEController {
             @RequestParam String role,
             @RequestParam(required = false) String teamId,
             @RequestParam(required = false) String deviceId,
-            @RequestParam(required = false) String accessCode) {
+            @RequestParam(required = false) String accessCode,
+            @RequestHeader(value = RealtimeAuthHelper.PROCTOR_PIN_HEADER, required = false) String headerPin) {
 
         // Validate and use device ID (or generate one if not provided)
         String validatedDeviceId = deviceId != null && !deviceId.isBlank() ? deviceId : UUID.randomUUID().toString();
@@ -101,6 +103,7 @@ public class QuizSSEController {
         }
 
         if ("PROCTOR".equalsIgnoreCase(role) || "HOST".equalsIgnoreCase(role)) {
+            realtimeAuthHelper.requireHostOrProctor(quizId, headerPin, accessCode);
             if (quizInfo.status() == QuizStatus.DRAFT) {
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Proctoring is not available for this quiz state");
             }
@@ -144,10 +147,11 @@ public class QuizSSEController {
             // Backfill currently connected teams for late subscribers (e.g., proctor connects after participants).
             sendConnectedTeamsSnapshot(quizId, emitter);
 
-            // Notify all clients that a team has joined (if participant)
-            if ("PARTICIPANT".equals(role) && teamId != null && !teamId.isEmpty()) {
+            // Notify all clients that a team has joined (if participant) and sync QuizSessionManager
+            if ("PARTICIPANT".equalsIgnoreCase(role) && teamId != null && !teamId.isEmpty()) {
                 try {
                     Long parsedTeamId = Long.parseLong(teamId);
+                    quizSessionManager.registerParticipant(quizId, parsedTeamId, sessionId);
                     // Track device connection for this team
                     proctorSessionService.registerTeamDevice(parsedTeamId, validatedDeviceId);
                     proctorSessionService.trackDeviceForTeam(quizId, parsedTeamId, validatedDeviceId);
@@ -155,13 +159,19 @@ public class QuizSSEController {
                 } catch (NumberFormatException e) {
                     log.warn("Invalid teamId format: {}", teamId);
                 }
+            } else if ("HOST".equalsIgnoreCase(role)) {
+                quizSessionManager.registerHost(quizId, sessionId);
+            } else if ("PROCTOR".equalsIgnoreCase(role)) {
+                quizSessionManager.registerProctor(quizId, sessionId);
             }
 
             log.info("SSE connection established: session={}, quiz={}, device={}", sessionId, quizId, validatedDeviceId);
 
             return emitter;
 
-        } catch (IOException e) {
+        } catch (Exception e) {
+            sseRegistry.unregister(String.valueOf(quizId), sessionId);
+            quizSessionManager.unregister(sessionId);
             log.error("Failed to send initial SSE event for quiz {}: {}", quizId, e.getMessage());
             throw new RuntimeException("Failed to establish SSE connection", e);
         }
@@ -225,7 +235,11 @@ public class QuizSSEController {
      * even when opened after realtime events already happened.
      */
     @GetMapping("/{quizId}/proctor-snapshot")
-    public ResponseEntity<?> getProctorSnapshot(@PathVariable Long quizId) {
+    public ResponseEntity<?> getProctorSnapshot(
+            @PathVariable Long quizId,
+            @RequestHeader(value = RealtimeAuthHelper.PROCTOR_PIN_HEADER, required = false) String headerPin,
+            @RequestParam(value = "proctorPin", required = false) String queryPin) {
+        realtimeAuthHelper.requireHostOrProctor(quizId, headerPin, queryPin);
         try {
             String quizKey = String.valueOf(quizId);
 
@@ -287,15 +301,21 @@ public class QuizSSEController {
                 ? QuestionPayload.fromDto(orderedQuestions.get(safeQuestionIndex))
                 : null;
 
-        // Calculate current rankings for the initial snapshot
+        // Calculate current rankings for the initial snapshot (standard competition ranking: 1, 1, 3)
         List<com.intelliquiz.api.team.dto.TeamInfoDto> leaderboard = teamFacade.getTeamsByQuiz(quizId).stream()
                 .sorted(Comparator.comparingInt(com.intelliquiz.api.team.dto.TeamInfoDto::totalScore).reversed())
                 .toList();
 
         List<Object> rankings = new ArrayList<>();
-        int rank = 1;
-        for (com.intelliquiz.api.team.dto.TeamInfoDto team : leaderboard) {
-            final int itemRank = rank++;
+        int currentRank = 1;
+        Integer previousScore = null;
+        for (int i = 0; i < leaderboard.size(); i++) {
+            com.intelliquiz.api.team.dto.TeamInfoDto team = leaderboard.get(i);
+            if (previousScore != null && team.totalScore() < previousScore) {
+                currentRank = i + 1;
+            }
+            previousScore = team.totalScore();
+            final int itemRank = currentRank;
             rankings.add(new Object() {
                 public final Long teamId = team.id();
                 public final String teamName = team.name();
@@ -432,9 +452,15 @@ public class QuizSSEController {
                 .toList();
         List<Object> payload = new ArrayList<>();
 
-        int rank = 1;
-        for (com.intelliquiz.api.team.dto.TeamInfoDto team : leaderboard) {
-            final int itemRank = rank++;
+        int currentRank = 1;
+        Integer previousScore = null;
+        for (int i = 0; i < leaderboard.size(); i++) {
+            com.intelliquiz.api.team.dto.TeamInfoDto team = leaderboard.get(i);
+            if (previousScore != null && team.totalScore() < previousScore) {
+                currentRank = i + 1;
+            }
+            previousScore = team.totalScore();
+            final int itemRank = currentRank;
             payload.add(new Object() {
                 public final Long teamId = team.id();
                 public final String teamName = team.name();

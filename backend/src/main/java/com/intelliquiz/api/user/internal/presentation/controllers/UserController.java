@@ -1,5 +1,7 @@
 package com.intelliquiz.api.user.internal.presentation.controllers;
 
+import com.intelliquiz.api.quiz.QuizFacade;
+import com.intelliquiz.api.quiz.dto.QuizInfoDto;
 import com.intelliquiz.api.user.internal.application.commands.CreateUserCommand;
 import com.intelliquiz.api.user.internal.application.commands.UpdateUserCommand;
 import com.intelliquiz.api.user.internal.application.services.UserManagementService;
@@ -37,9 +39,11 @@ import org.springframework.web.bind.annotation.*;
 public class UserController {
 
     private final UserManagementService userManagementService;
+    private final QuizFacade quizFacade;
 
-    public UserController(UserManagementService userManagementService) {
+    public UserController(UserManagementService userManagementService, QuizFacade quizFacade) {
         this.userManagementService = userManagementService;
+        this.quizFacade = quizFacade;
     }
 
     /**
@@ -148,7 +152,10 @@ public class UserController {
         java.util.List<QuizAssignmentResponse> assignments = userManagementService
                 .getUserAssignments(user.getId())
                 .stream()
-                .map(QuizAssignmentResponse::from)
+                .map(a -> QuizAssignmentResponse.from(
+                        a,
+                        quizFacade.findQuizInfo(a.getQuizId()).map(QuizInfoDto::title).orElse(null)
+                ))
                 .toList();
         return ResponseEntity.ok(assignments);
     }
@@ -434,7 +441,10 @@ public class UserController {
             @Parameter(description = "Unique identifier of the user", required = true)
             @PathVariable Long userId) {
         java.util.List<QuizAssignmentResponse> assignments = userManagementService.getUserAssignments(userId).stream()
-                .map(QuizAssignmentResponse::from)
+                .map(a -> QuizAssignmentResponse.from(
+                        a,
+                        quizFacade.findQuizInfo(a.getQuizId()).map(QuizInfoDto::title).orElse(null)
+                ))
                 .toList();
         return ResponseEntity.ok(assignments);
     }

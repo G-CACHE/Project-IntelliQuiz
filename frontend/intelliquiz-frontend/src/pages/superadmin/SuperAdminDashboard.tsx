@@ -54,7 +54,7 @@ export default function SuperAdminDashboard() {
 
       setStats({
         totalQuizzes: quizzes.length,
-        activeQuizzes: quizzes.filter((q: any) => q.status === 'ACTIVE').length,
+        activeQuizzes: quizzes.filter((q: { status?: string }) => q.status === 'ACTIVE').length,
         totalAdmins: users.length,
       });
 

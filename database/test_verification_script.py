@@ -71,10 +71,11 @@ def test_verification_script_reports_accurate_row_counts():
     
     for table in tables:
         # Get actual row count from database
+        quoted_table = f'"{table}"' if table == 'user' else table
         success, output = run_docker_command(
             container_name,
             ["psql", "-U", "postgres", "-d", "intelliquiz", "-c",
-             f"SELECT COUNT(*) FROM {table};"]
+             f"SELECT COUNT(*) FROM {quoted_table};"]
         )
         
         assert success, f"Failed to query row count for table '{table}'"
@@ -138,10 +139,11 @@ def test_verification_script_handles_edge_cases():
     }
     
     for table, description in tables_to_test.items():
+        quoted_table = f'"{table}"' if table == 'user' else table
         success, output = run_docker_command(
             container_name,
             ["psql", "-U", "postgres", "-d", "intelliquiz", "-c",
-             f"SELECT COUNT(*) FROM {table};"]
+             f"SELECT COUNT(*) FROM {quoted_table};"]
         )
         
         assert success, f"Failed to query table '{table}' ({description})"

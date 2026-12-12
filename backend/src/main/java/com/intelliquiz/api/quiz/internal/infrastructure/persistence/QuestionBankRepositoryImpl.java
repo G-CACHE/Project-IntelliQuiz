@@ -70,4 +70,9 @@ public class QuestionBankRepositoryImpl implements QuestionBankRepository {
     public List<QuestionBankItem> findBySourceQuizId(Long sourceQuizId) {
         return springQuestionBankRepository.findBySourceQuizId(sourceQuizId);
     }
+
+    @Override
+    public List<QuestionBankItem> findByOwnerUserIdAndSourceQuizId(Long ownerUserId, Long sourceQuizId) {
+        return springQuestionBankRepository.findByOwnerUserIdAndSourceQuizId(ownerUserId, sourceQuizId);
+    }
 }

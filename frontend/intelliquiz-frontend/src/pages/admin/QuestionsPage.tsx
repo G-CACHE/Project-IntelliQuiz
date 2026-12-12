@@ -235,9 +235,13 @@ export default function AdminQuestionsPage() {
   const removeOption = (idx: number) => {
     if (formData.options.length <= 2) return;
     const newOptions = formData.options.filter((_, i) => i !== idx);
-    const removedKey = OPTION_KEYS[idx];
-    // If the removed option was the correct answer, clear the selection
-    const newCorrectKey = formData.correctKey === removedKey ? '' : formData.correctKey;
+    const currentCorrectIdx = OPTION_KEYS.indexOf(formData.correctKey);
+    let newCorrectKey = formData.correctKey;
+    if (currentCorrectIdx === idx) {
+      newCorrectKey = '';
+    } else if (currentCorrectIdx > idx) {
+      newCorrectKey = OPTION_KEYS[currentCorrectIdx - 1] ?? '';
+    }
     setFormData({ ...formData, options: newOptions, correctKey: newCorrectKey });
   };
 

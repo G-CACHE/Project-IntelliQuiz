@@ -33,6 +33,7 @@ public class QuizViolationController {
     private final QuizBroadcastService broadcastService;
     private final TeamFacade teamFacade;
     private final QuizFacade quizFacade;
+    private final RealtimeAuthHelper realtimeAuthHelper;
 
     /**
      * Report a violation (tab switch, focus loss, copy-paste, etc.)
@@ -60,21 +61,20 @@ public class QuizViolationController {
     public ResponseEntity<?> reportViolation(
             @PathVariable Long quizId,
             @RequestParam Long teamId,
-            @RequestBody ViolationReportMessage report) {
+            @RequestBody(required = false) ViolationReportMessage report) {
+
+        if (report == null || report.type() == null) {
+            return ResponseEntity.badRequest().body(new ViolationResponse(
+                "rejected",
+                null,
+                "Invalid violation type"
+            ));
+        }
 
         log.info("Violation report: quiz={}, team={}, type={}", 
             quizId, teamId, report.type());
 
         try {
-            // Validate violation type
-            if (report.type() == null) {
-                return ResponseEntity.badRequest().body(new ViolationResponse(
-                    "rejected",
-                    null,
-                    "Invalid violation type"
-                ));
-            }
-
             // Record violation in session
             ProctorSessionService.ViolationResult result = proctorSessionService.reportViolation(quizId, teamId, report.type());
             boolean wasAutoKicked = result.autoKicked();
@@ -152,13 +152,24 @@ public class QuizViolationController {
     @PostMapping("/{quizId}/kick")
     public ResponseEntity<?> kickTeam(
             @PathVariable Long quizId,
-            @RequestBody KickRequest kickRequest) {
+            @RequestHeader(value = RealtimeAuthHelper.PROCTOR_PIN_HEADER, required = false) String headerPin,
+            @RequestParam(value = "proctorPin", required = false) String queryPin,
+            @RequestBody(required = false) KickRequest kickRequest) {
+
+        realtimeAuthHelper.requireHostOrProctor(quizId, headerPin, queryPin);
+
+        if (kickRequest == null || kickRequest.teamId() == null || kickRequest.teamId().isBlank()) {
+            return ResponseEntity.badRequest().body(new KickResponse(
+                "failed",
+                "teamId is required"
+            ));
+        }
 
         log.info("Kick request: quiz={}, team={}, reason={}", 
             quizId, kickRequest.teamId(), kickRequest.reason());
 
         try {
-            Long parsedTeamId = Long.parseLong(kickRequest.teamId());
+            Long parsedTeamId = Long.parseLong(kickRequest.teamId().trim());
 
                 // Mark team as kicked
                 String kickReason = (kickRequest.reason() == null || kickRequest.reason().isBlank())
@@ -191,6 +202,11 @@ public class QuizViolationController {
                 "Team removed from quiz"
             ));
 
+        } catch (NumberFormatException e) {
+            return ResponseEntity.badRequest().body(new KickResponse(
+                "failed",
+                "Invalid team ID"
+            ));
         } catch (Exception e) {
             log.error("Error kicking team: {}", e.getMessage(), e);
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(new KickResponse(
@@ -209,10 +225,21 @@ public class QuizViolationController {
     @PostMapping("/{quizId}/approve-reentry")
     public ResponseEntity<?> approveReentry(
             @PathVariable Long quizId,
-            @RequestBody ApproveReentryRequest request) {
+            @RequestHeader(value = RealtimeAuthHelper.PROCTOR_PIN_HEADER, required = false) String headerPin,
+            @RequestParam(value = "proctorPin", required = false) String queryPin,
+            @RequestBody(required = false) ApproveReentryRequest request) {
+
+        realtimeAuthHelper.requireHostOrProctor(quizId, headerPin, queryPin);
+
+        if (request == null || request.teamId() == null || request.teamId().isBlank()) {
+            return ResponseEntity.badRequest().body(new ApproveReentryResponse(
+                    "failed",
+                    "teamId is required"
+            ));
+        }
 
         try {
-            Long parsedTeamId = Long.parseLong(request.teamId());
+            Long parsedTeamId = Long.parseLong(request.teamId().trim());
             boolean approved = proctorSessionService.approveReentry(quizId, parsedTeamId);
 
             if (!approved) {
@@ -257,7 +284,19 @@ public class QuizViolationController {
     @PostMapping("/{quizId}/auto-kick-threshold")
     public ResponseEntity<?> setAutoKickThreshold(
             @PathVariable Long quizId,
-            @RequestBody ThresholdRequest thresholdRequest) {
+            @RequestHeader(value = RealtimeAuthHelper.PROCTOR_PIN_HEADER, required = false) String headerPin,
+            @RequestParam(value = "proctorPin", required = false) String queryPin,
+            @RequestBody(required = false) ThresholdRequest thresholdRequest) {
+
+        realtimeAuthHelper.requireHostOrProctor(quizId, headerPin, queryPin);
+
+        if (thresholdRequest == null || thresholdRequest.violationCount() == null) {
+            return ResponseEntity.badRequest().body(new ThresholdResponse(
+                "failed",
+                null,
+                "violationCount is required"
+            ));
+        }
 
         log.info("Setting auto-kick threshold: quiz={}, threshold={}", 
             quizId, thresholdRequest.violationCount());
@@ -289,7 +328,11 @@ public class QuizViolationController {
      * Response: { "status": "locked", "message": "Quiz entry locked" }
      */
     @PostMapping("/{quizId}/lock")
-    public ResponseEntity<?> lockQuizEntry(@PathVariable Long quizId) {
+    public ResponseEntity<?> lockQuizEntry(
+            @PathVariable Long quizId,
+            @RequestHeader(value = RealtimeAuthHelper.PROCTOR_PIN_HEADER, required = false) String headerPin,
+            @RequestParam(value = "proctorPin", required = false) String queryPin) {
+        realtimeAuthHelper.requireHostOrProctor(quizId, headerPin, queryPin);
         log.info("Locking quiz entry: quiz={}", quizId);
 
         try {
@@ -316,7 +359,11 @@ public class QuizViolationController {
      * Response: { "status": "unlocked", "message": "Quiz entry unlocked" }
      */
     @PostMapping("/{quizId}/unlock")
-    public ResponseEntity<?> unlockQuizEntry(@PathVariable Long quizId) {
+    public ResponseEntity<?> unlockQuizEntry(
+            @PathVariable Long quizId,
+            @RequestHeader(value = RealtimeAuthHelper.PROCTOR_PIN_HEADER, required = false) String headerPin,
+            @RequestParam(value = "proctorPin", required = false) String queryPin) {
+        realtimeAuthHelper.requireHostOrProctor(quizId, headerPin, queryPin);
         log.info("Unlocking quiz entry: quiz={}", quizId);
 
         try {
@@ -369,8 +416,11 @@ public class QuizViolationController {
     @GetMapping("/{quizId}/violations")
     public ResponseEntity<?> getViolationHistory(
             @PathVariable Long quizId,
+            @RequestHeader(value = RealtimeAuthHelper.PROCTOR_PIN_HEADER, required = false) String headerPin,
+            @RequestParam(value = "proctorPin", required = false) String queryPin,
             @RequestParam(required = false) Long teamId,
             @RequestParam(required = false, defaultValue = "200") Integer limit) {
+        realtimeAuthHelper.requireHostOrProctor(quizId, headerPin, queryPin);
         try {
             int safeLimit = Math.max(1, Math.min(limit == null ? 200 : limit, 1000));
             List<ViolationRecord> records = proctorSessionService.getViolationHistory(quizId, teamId, safeLimit);
@@ -434,10 +484,21 @@ public class QuizViolationController {
     @PostMapping("/{quizId}/reset-device")
     public ResponseEntity<?> resetTeamDevice(
             @PathVariable Long quizId,
-            @RequestBody ApproveReentryRequest request) {
+            @RequestHeader(value = RealtimeAuthHelper.PROCTOR_PIN_HEADER, required = false) String headerPin,
+            @RequestParam(value = "proctorPin", required = false) String queryPin,
+            @RequestBody(required = false) ApproveReentryRequest request) {
+
+        realtimeAuthHelper.requireHostOrProctor(quizId, headerPin, queryPin);
+
+        if (request == null || request.teamId() == null || request.teamId().isBlank()) {
+            return ResponseEntity.badRequest().body(new ApproveReentryResponse(
+                    "failed",
+                    "teamId is required"
+            ));
+        }
 
         try {
-            Long parsedTeamId = Long.parseLong(request.teamId());
+            Long parsedTeamId = Long.parseLong(request.teamId().trim());
 
             if (!teamFacade.teamExists(parsedTeamId)) {
                 return ResponseEntity.badRequest().body(new ApproveReentryResponse(

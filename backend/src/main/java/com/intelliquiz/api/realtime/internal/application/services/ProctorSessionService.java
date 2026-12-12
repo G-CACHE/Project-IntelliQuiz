@@ -311,8 +311,11 @@ public class ProctorSessionService {
      * @param quizId the quiz to lock
      */
     public void lockQuizEntry(Long quizId) {
+        Set<String> snapshot = ConcurrentHashMap.newKeySet();
+        snapshot.addAll(getConnectedDeviceIds(quizId));
+        allowedDeviceIds.put(quizId, snapshot);
         quizLocked.put(quizId, true);
-        logger.info("Quiz {} entry locked", quizId);
+        logger.info("Quiz {} entry locked with {} allowed devices", quizId, snapshot.size());
     }
 
     /**
@@ -322,6 +325,7 @@ public class ProctorSessionService {
      */
     public void unlockQuizEntry(Long quizId) {
         quizLocked.put(quizId, false);
+        allowedDeviceIds.remove(quizId);
         logger.info("Quiz {} entry unlocked", quizId);
     }
 
@@ -344,8 +348,14 @@ public class ProctorSessionService {
      * @return true if allowed, false otherwise
      */
     public boolean isDeviceAllowedToJoin(Long quizId, String deviceId) {
-        // When the quiz is locked, no device is allowed to join — not even previously connected ones.
-        return !isQuizLocked(quizId);
+        if (!isQuizLocked(quizId)) {
+            return true;
+        }
+        if (deviceId == null || deviceId.isBlank()) {
+            return false;
+        }
+        Set<String> allowed = allowedDeviceIds.get(quizId);
+        return allowed != null && allowed.contains(deviceId);
     }
 
     /**

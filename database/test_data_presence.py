@@ -44,10 +44,11 @@ def test_tables_have_expected_data():
     print("Checking table row counts...")
     
     for table in tables_to_check:
+        quoted_table = f'"{table}"' if table == 'user' else table
         success, output = run_docker_command(
             container_name,
             ["psql", "-U", "postgres", "-d", "intelliquiz", "-c",
-             f"SELECT COUNT(*) FROM {table};"]
+             f"SELECT COUNT(*) FROM {quoted_table};"]
         )
         
         assert success, f"Failed to query row count for table '{table}'"
@@ -84,10 +85,11 @@ def test_table_structure_integrity():
     ]
     
     for table in tables:
+        quoted_table = f'"{table}"' if table == 'user' else table
         success, output = run_docker_command(
             container_name,
             ["psql", "-U", "postgres", "-d", "intelliquiz", "-c",
-             f"SELECT * FROM {table} LIMIT 1;"]
+             f"SELECT * FROM {quoted_table} LIMIT 1;"]
         )
         
         assert success, f"Failed to query table '{table}'"
@@ -146,7 +148,7 @@ def test_data_consistency():
     success, output = run_docker_command(
         container_name,
         ["psql", "-U", "postgres", "-d", "intelliquiz", "-c",
-         "SELECT COUNT(*) FROM user;"]
+         'SELECT COUNT(*) FROM "user";']
     )
     
     assert success, "Failed to perform basic query"

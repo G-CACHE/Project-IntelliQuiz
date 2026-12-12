@@ -132,7 +132,6 @@ const AntiCheatWrapper: React.FC<AntiCheatWrapperProps> = ({
       style={{
         userSelect:             enabled ? 'none' : 'auto',
         WebkitUserSelect:       enabled ? 'none' : 'auto',
-        // @ts-expect-error — non-standard but widely supported on mobile
         WebkitTouchCallout:     enabled ? 'none' : 'default',
         MozUserSelect:          enabled ? 'none' : 'auto',
         msUserSelect:           enabled ? 'none' : 'auto',

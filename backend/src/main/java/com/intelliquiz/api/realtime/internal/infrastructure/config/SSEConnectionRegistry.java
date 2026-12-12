@@ -1,5 +1,6 @@
 package com.intelliquiz.api.realtime.internal.infrastructure.config;
 
+import com.intelliquiz.api.realtime.internal.application.services.QuizSessionManager;
 import com.intelliquiz.api.realtime.internal.presentation.dto.SSEEvent;
 import com.intelliquiz.api.realtime.internal.presentation.dto.TeamConnectionMessage;
 import jakarta.annotation.PostConstruct;
@@ -35,6 +36,8 @@ import java.util.concurrent.TimeUnit;
 public class SSEConnectionRegistry {
 
     private static final int HEARTBEAT_INTERVAL_SECONDS = 10;
+
+    private final QuizSessionManager quizSessionManager;
 
     // quizId -> sessionId -> SseEmitter
     private final Map<String, Map<String, SseEmitter>> quizEmitters = new ConcurrentHashMap<>();
@@ -163,6 +166,7 @@ public class SSEConnectionRegistry {
 
         // Remove session metadata
         sessionInfo.remove(sessionId);
+        quizSessionManager.unregister(sessionId);
 
         if (shouldNotifyTeamDisconnected && disconnectedTeamId != null) {
             broadcastTeamDisconnected(quizId, disconnectedTeamId);
@@ -186,7 +190,7 @@ public class SSEConnectionRegistry {
         for (Map.Entry<String, SseEmitter> entry : emitterMap.entrySet()) {
             try {
                 sendEvent(entry.getValue(), event, entry.getKey());
-            } catch (IOException e) {
+            } catch (Exception e) {
                 log.warn("Failed to send event to session {}: {}", entry.getKey(), e.getMessage());
                 failedSessions.add(entry.getKey());
             }
@@ -213,10 +217,10 @@ public class SSEConnectionRegistry {
         List<String> failedSessions = new ArrayList<>();
         for (Map.Entry<String, SseEmitter> entry : emitterMap.entrySet()) {
             SessionMetadata metadata = sessionInfo.get(entry.getKey());
-            if (metadata != null && "HOST".equals(metadata.role)) {
+            if (metadata != null && "HOST".equalsIgnoreCase(metadata.role)) {
                 try {
                     sendEvent(entry.getValue(), event, entry.getKey());
-                } catch (IOException e) {
+                } catch (Exception e) {
                     log.warn("Failed to send event to host session {}: {}", entry.getKey(), e.getMessage());
                     failedSessions.add(entry.getKey());
                 }
@@ -244,10 +248,10 @@ public class SSEConnectionRegistry {
         List<String> failedSessions = new ArrayList<>();
         for (Map.Entry<String, SseEmitter> entry : emitterMap.entrySet()) {
             SessionMetadata metadata = sessionInfo.get(entry.getKey());
-            if (metadata != null && "PROCTOR".equals(metadata.role)) {
+            if (metadata != null && "PROCTOR".equalsIgnoreCase(metadata.role)) {
                 try {
                     sendEvent(entry.getValue(), event, entry.getKey());
-                } catch (IOException e) {
+                } catch (Exception e) {
                     log.warn("Failed to send event to proctor session {}: {}", entry.getKey(), e.getMessage());
                     failedSessions.add(entry.getKey());
                 }
@@ -289,7 +293,7 @@ public class SSEConnectionRegistry {
             if (emitter != null) {
                 try {
                     sendEvent(emitter, event, sessionId);
-                } catch (IOException e) {
+                } catch (Exception e) {
                     log.warn("Failed to send event to team session {}: {}", sessionId, e.getMessage());
                     failedSessions.add(sessionId);
                 }
@@ -349,36 +353,41 @@ public class SSEConnectionRegistry {
     }
 
     private void sendKeepAlive() {
-        if (quizEmitters.isEmpty()) {
-            return;
-        }
+        try {
+            if (quizEmitters.isEmpty()) {
+                return;
+            }
 
-        List<String> failedCompositeKeys = new ArrayList<>();
+            List<String> failedCompositeKeys = new ArrayList<>();
 
-        for (Map.Entry<String, Map<String, SseEmitter>> quizEntry : quizEmitters.entrySet()) {
-            String quizId = quizEntry.getKey();
-            for (Map.Entry<String, SseEmitter> sessionEntry : quizEntry.getValue().entrySet()) {
-                String sessionId = sessionEntry.getKey();
-                SseEmitter emitter = sessionEntry.getValue();
-                try {
-                    emitter.send(SseEmitter.event()
-                        .name("KEEP_ALIVE")
-                        .data(Map.of("timestamp", Instant.now().toString()))
-                        .reconnectTime(3000));
+            for (Map.Entry<String, Map<String, SseEmitter>> quizEntry : quizEmitters.entrySet()) {
+                String quizId = quizEntry.getKey();
+                for (Map.Entry<String, SseEmitter> sessionEntry : quizEntry.getValue().entrySet()) {
+                    String sessionId = sessionEntry.getKey();
+                    SseEmitter emitter = sessionEntry.getValue();
+                    try {
+                        emitter.send(SseEmitter.event()
+                            .name("KEEP_ALIVE")
+                            .data(Map.of("timestamp", Instant.now().toString()))
+                            .reconnectTime(3000));
 
-                    SessionMetadata metadata = sessionInfo.get(sessionId);
-                    if (metadata != null) {
-                        metadata.lastActivityAt = System.currentTimeMillis();
+                        SessionMetadata metadata = sessionInfo.get(sessionId);
+                        if (metadata != null) {
+                            metadata.lastActivityAt = System.currentTimeMillis();
+                        }
+                    } catch (Exception e) {
+                        log.debug("Keep-alive failed for session {} in quiz {}: {}", sessionId, quizId, e.getMessage());
+                        failedCompositeKeys.add(quizId + "::" + sessionId);
                     }
-                } catch (IOException e) {
-                    failedCompositeKeys.add(quizId + "::" + sessionId);
                 }
             }
-        }
 
-        for (String compositeKey : failedCompositeKeys) {
-            String[] parts = compositeKey.split("::", 2);
-            unregister(parts[0], parts[1]);
+            for (String compositeKey : failedCompositeKeys) {
+                String[] parts = compositeKey.split("::", 2);
+                unregister(parts[0], parts[1]);
+            }
+        } catch (Exception e) {
+            log.warn("Unexpected error in SSE heartbeat loop: {}", e.getMessage());
         }
     }
 

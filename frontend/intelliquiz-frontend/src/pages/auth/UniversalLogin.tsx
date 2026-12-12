@@ -98,7 +98,7 @@ const UniversalLogin: React.FC = () => {
 
     const attemptPlay = () => {
       if (audioRef.current && !isMuted) {
-        audioRef.current.play().catch(() => {
+        audioRef.current.play()?.catch(() => {
           // Play failed, wait for interaction
           console.log("Autoplay blocked, waiting for interaction...");
         });
@@ -130,7 +130,7 @@ const UniversalLogin: React.FC = () => {
     if (audioRef.current) {
       audioRef.current.muted = isMuted;
       if (!isMuted) {
-        audioRef.current.play().catch(() => {});
+        audioRef.current.play()?.catch(() => {});
       } else {
         audioRef.current.pause();
       }

@@ -58,9 +58,9 @@ export default function AdminQuizzesPage() {
     if (!activeQuizQuery.isSuccess) return;
 
     const active = activeQuizQuery.data;
-    queryClient.setQueryData(queryKeys.quizzes, (old: any) => {
+    queryClient.setQueryData<Quiz[]>(queryKeys.quizzes, (old) => {
       if (!old || !Array.isArray(old)) return old;
-      return old.map((q: any) => {
+      return old.map((q) => {
         if (active && q.id === active.id) {
           return { ...q, status: 'ACTIVE', isLiveSession: true };
         }

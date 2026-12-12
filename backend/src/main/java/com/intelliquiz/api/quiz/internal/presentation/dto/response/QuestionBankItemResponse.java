@@ -31,6 +31,9 @@ public record QuestionBankItemResponse(
     @Schema(description = "The correct answer key", example = "A")
     String correctKey,
 
+    @Schema(description = "Whether identification grading is case-sensitive", example = "false")
+    boolean caseSensitive,
+
     @Schema(description = "Points awarded for correct answer", example = "10")
     int points,
 
@@ -60,6 +63,7 @@ public record QuestionBankItemResponse(
             item.getType(),
             item.getDifficulty(),
             item.getCorrectKey(),
+            item.isCaseSensitive(),
             item.getPoints(),
             item.getTimeLimit(),
             item.getOptions(),

@@ -12,7 +12,7 @@ Write-Host "  This will take 5-10 minutes..." -ForegroundColor Gray
 Write-Host ""
 
 try {
-    $buildOutput = docker build -t intelliquiz-frontend:latest frontend/intelliquiz-frontend/ 2>&1
+    $buildOutput = docker build -t localhost/intelliquiz-frontend:latest frontend/intelliquiz-frontend/ 2>&1
     Write-Host "  OK - Frontend image rebuilt" -ForegroundColor Green
 } catch {
     Write-Host "  ERROR: Failed to rebuild frontend image" -ForegroundColor Red
@@ -28,7 +28,7 @@ Write-Host "[2/4] Exporting Docker images..." -ForegroundColor Yellow
 $images = @(
     @{Name="danielvictorioso/intelliquiz-db:latest"; File="intelliquiz-db.tar.gz"},
     @{Name="danielvictorioso/intelliquiz-backend:latest"; File="intelliquiz-backend.tar.gz"},
-    @{Name="intelliquiz-frontend:latest"; File="intelliquiz-frontend.tar.gz"}
+    @{Name="localhost/intelliquiz-frontend:latest"; File="intelliquiz-frontend.tar.gz"}
 )
 
 foreach ($img in $images) {

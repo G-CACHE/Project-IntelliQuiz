@@ -5,7 +5,13 @@ import {
   BiPlus, BiEdit, BiTrash, BiShield,
   BiSearch, BiX, BiErrorCircle,
 } from 'react-icons/bi';
-import { usersApi, type User, type CreateUserRequest } from '../../services/api';
+import { usersApi, type User, type SystemRole } from '../../services/api';
+
+interface UserFormState {
+  username: string;
+  password: string;
+  role: SystemRole;
+}
 
 export default function UsersPage() {
   const [users, setUsers] = useState<User[]>([]);
@@ -17,7 +23,7 @@ export default function UsersPage() {
   const [showEditModal, setShowEditModal] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [selectedUser, setSelectedUser] = useState<User | null>(null);
-  const [formData, setFormData] = useState<CreateUserRequest>({
+  const [formData, setFormData] = useState<UserFormState>({
     username: '',
     password: '',
     role: 'ADMIN',
@@ -64,7 +70,11 @@ export default function UsersPage() {
     }
 
     try {
-      const newUser = await usersApi.create(formData);
+      const newUser = await usersApi.create({
+        username: formData.username,
+        password: formData.password,
+        role: 'ADMIN',
+      });
       setUsers((prev) => [...prev, newUser]);
       setShowCreateModal(false);
       resetForm();

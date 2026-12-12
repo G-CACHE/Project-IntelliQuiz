@@ -3,6 +3,7 @@ package com.intelliquiz.api.realtime.internal.presentation.controllers;
 import com.intelliquiz.api.realtime.internal.application.services.*;
 import com.intelliquiz.api.realtime.internal.domain.enums.GameState;
 import com.intelliquiz.api.realtime.internal.presentation.dto.HostCommand;
+import com.intelliquiz.api.team.TeamFacade;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -26,6 +27,8 @@ public class QuizControlController {
     private final GameFlowService gameFlowService;
     private final QuizSessionManager quizSessionManager;
     private final QuizTimerService timerService;
+    private final RealtimeAuthHelper realtimeAuthHelper;
+    private final TeamFacade teamFacade;
 
     /**
      * Send a host control command to advance quiz state.
@@ -52,7 +55,19 @@ public class QuizControlController {
     @PostMapping("/{quizId}/command")
     public ResponseEntity<?> sendCommand(
             @PathVariable Long quizId,
-            @RequestBody HostCommand command) {
+            @RequestHeader(value = RealtimeAuthHelper.PROCTOR_PIN_HEADER, required = false) String headerPin,
+            @RequestParam(value = "proctorPin", required = false) String queryPin,
+            @RequestBody(required = false) HostCommand command) {
+
+        realtimeAuthHelper.requireHostOrProctor(quizId, headerPin, queryPin);
+
+        if (command == null || command.type() == null) {
+            return ResponseEntity.badRequest().body(new CommandResponse(
+                "failed",
+                null,
+                "Command type is required"
+            ));
+        }
 
         log.info("Host command: quiz={}, type={}", quizId, command.type());
 
@@ -166,7 +181,11 @@ public class QuizControlController {
      * Uses quiz's configured navigation mode to route the start flow.
      */
     @PostMapping("/{quizId}/start")
-    public ResponseEntity<?> startQuiz(@PathVariable Long quizId) {
+    public ResponseEntity<?> startQuiz(
+            @PathVariable Long quizId,
+            @RequestHeader(value = RealtimeAuthHelper.PROCTOR_PIN_HEADER, required = false) String headerPin,
+            @RequestParam(value = "proctorPin", required = false) String queryPin) {
+        realtimeAuthHelper.requireHostOrProctor(quizId, headerPin, queryPin);
         try {
             gameFlowService.startQuiz(quizId);
             GameState newState = quizSessionManager.getCurrentState(quizId);
@@ -199,13 +218,22 @@ public class QuizControlController {
     public ResponseEntity<?> navigateToQuestion(
             @PathVariable Long quizId,
             @RequestParam Long teamId,
-            @RequestBody NavigateRequest request) {
+            @RequestBody(required = false) NavigateRequest request) {
         try {
-            if (request.questionIndex() == null) {
+            if (request == null || request.questionIndex() == null) {
                 return ResponseEntity.badRequest().body(new NavigateResponse(
                         "failed",
                         null,
                         "questionIndex is required"
+                ));
+            }
+
+            var teamInfo = teamFacade.getTeamInfo(teamId).orElse(null);
+            if (teamInfo == null || !quizId.equals(teamInfo.quizId())) {
+                return ResponseEntity.status(HttpStatus.FORBIDDEN).body(new NavigateResponse(
+                        "failed",
+                        null,
+                        "Team does not belong to this quiz"
                 ));
             }
 

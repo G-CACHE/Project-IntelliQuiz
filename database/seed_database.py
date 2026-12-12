@@ -361,7 +361,7 @@ def print_summary(cursor):
     print("="*60)
     
     tables = [
-        ('user', 'Users'),
+        ('"user"', 'Users'),
         ('quiz', 'Quizzes'),
         ('question', 'Questions'),
         ('team', 'Teams'),

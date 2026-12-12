@@ -19,6 +19,10 @@ public interface SpringQuizRepository extends JpaRepository<Quiz, Long> {
     @EntityGraph(attributePaths = "questions")
     @NonNull Optional<Quiz> findById(@NonNull Long id);
 
+    @Override
+    @EntityGraph(attributePaths = "questions")
+    @NonNull List<Quiz> findAll();
+
     @EntityGraph(attributePaths = "questions")
     List<Quiz> findByCreatedByUserId(Long createdByUserId);
 
