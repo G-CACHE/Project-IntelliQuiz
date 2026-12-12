@@ -170,6 +170,7 @@ const QuestionDisplay: React.FC<QuestionDisplayProps> = ({
 
           return (
             <button
+              type="button"
               key={index}
               onClick={() => !disabled && onSelectOption?.(submitValue)}
               disabled={disabled}

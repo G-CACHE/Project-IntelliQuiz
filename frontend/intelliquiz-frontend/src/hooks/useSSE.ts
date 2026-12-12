@@ -243,8 +243,10 @@ export function useSSE(
           return
         }
 
-        const mappedState = normalizeGameState(data.state ?? data.gameState)
-        setGameState(mappedState)
+        if (data.state !== undefined || data.gameState !== undefined) {
+          const mappedState = normalizeGameState(data.state ?? data.gameState)
+          setGameState(mappedState)
+        }
         
         // Extract round name for difficulty level announcements
         if (typeof data.currentRound === 'string') {

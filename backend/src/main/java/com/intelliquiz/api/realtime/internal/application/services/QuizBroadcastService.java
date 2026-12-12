@@ -271,7 +271,8 @@ public class QuizBroadcastService {
      * Sends submission confirmation to a team via SSE.
      */
     public void sendSubmissionConfirmation(Long quizId, Long teamId, Long questionId) {
-        sendToTeam(quizId, teamId, new SubmissionConfirmation(questionId, true, "Answer received"));
+        sendToTeam(quizId, teamId, SSEEvent.EventType.SUBMISSION_CONFIRMATION,
+                new SubmissionConfirmation(questionId, true, "Answer received"));
     }
 
     // ==================== Error Messages ====================

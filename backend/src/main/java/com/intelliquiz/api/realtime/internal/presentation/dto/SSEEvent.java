@@ -71,6 +71,9 @@ public class SSEEvent {
         
         // Host notifications
         SUBMISSION_NOTIFY,
+
+        // Per-team submission acknowledgement
+        SUBMISSION_CONFIRMATION,
         
         // Violation tracking
         VIOLATION_NOTIFY,
