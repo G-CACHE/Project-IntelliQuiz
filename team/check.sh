@@ -31,21 +31,30 @@ outside_area() { # role, files on stdin
   done
 }
 
+# Every file in a PR, with old names of renamed files. "gh pr view" stops at 100.
+pr_files() {
+  gh api --paginate "repos/{owner}/{repo}/pulls/$1/files?per_page=100" \
+    --jq '.[] | .filename, (.previous_filename // empty)' 2>/dev/null
+}
+
 overlaps() { # file with my paths, PR number to skip. Fails if GitHub cannot be read.
-  local list
-  list=$(gh pr list --state open --base dev --limit 50 --json number,author,files \
-    --jq '.[] | . as $p | .files[] | [$p.number, .path, $p.author.login] | @tsv' 2>/dev/null) || return 1
-  while IFS=$'\t' read -r n path who; do
+  local prs files
+  prs=$(gh pr list --state open --base dev --limit 50 --json number,author \
+    --jq '.[] | "\(.number) \(.author.login)"' 2>/dev/null) || return 1
+  while read -r n who; do
     [ -z "$n" ] || [ "$n" = "$2" ] && continue
-    grep -qxF -- "$path" "$1" && echo "- \`$path\` is also changed in #$n by $who"
-  done <<< "$list"
+    files=$(pr_files "$n") || return 1
+    while IFS= read -r path; do
+      [ -n "$path" ] && grep -qxF -- "$path" "$1" && echo "- \`$path\` is also changed in #$n by $who"
+    done <<< "$files"
+  done <<< "$prs"
   return 0
 }
 
 mine=$(mktemp); trap 'rm -f "$mine"' EXIT
 
 if [ "${1:-}" = "--pr" ]; then
-  gh pr view "$2" --json files --jq '.files[].path' > "$mine" || exit 1
+  pr_files "$2" > "$mine" || exit 1
   role=$(role_of "$(gh pr view "$2" --json author --jq .author.login)")
   out=$(outside_area "$role" < "$mine"); same=$(overlaps "$mine" "$2") || exit 1
   echo "### Conflict check"
