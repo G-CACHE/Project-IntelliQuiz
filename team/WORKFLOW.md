@@ -18,6 +18,8 @@
 
 The number is the ticket number. Fixes use the same prefix: `fe/21-fix-login-error`.
 
+GitHub enforces the rule for `main`: only Ivan can merge, with one approval from a teammate. This includes admins.
+
 ## From idea to production
 
 ```mermaid
@@ -41,7 +43,7 @@ flowchart LR
 5. **Ticket to Ivan.** Every PR to `dev` automatically creates a QA ticket for Ivan, so he can prepare before it merges.
 6. **Testing.** Ivan branches `qa/vX.Y.Z` from `dev`. That freezes what will be released: work merged to `dev` later waits for the next version. He writes the missing tests and completes the QA checklist.
 7. **If something fails,** Ivan opens a *QA defect* ticket for the owner, with steps to reproduce. The owner fixes it on a new branch and opens a PR to `dev`. That creates a new QA ticket, and Ivan merges `dev` into his QA branch and tests again.
-8. **If everything passes,** Ivan opens the release PR from `qa/vX.Y.Z` to `main`, merges it, tags the version, then merges `main` back into `dev`.
+8. **If everything passes,** Ivan opens the release PR from `qa/vX.Y.Z` to `main`, gets one approval from Simone or Daniel, merges it, tags the version, then merges `main` back into `dev`.
 
 ## Avoiding conflicts
 
@@ -87,7 +89,7 @@ Each PR adds one line under **Unreleased** in [CHANGELOG.md](../CHANGELOG.md). A
 git fetch && git switch -c qa/v1.1.0 origin/dev
 # add tests, finish the checklist, update CHANGELOG.md, push
 gh pr create --base main --title "release: v1.1.0 - quiz export"
-# after CI is green and you have merged it:
+# after CI is green, Simone or Daniel has approved, and you have merged it:
 gh release create v1.1.0 --target main --generate-notes
 gh pr create --base dev --head main --title "chore(team): sync main into dev"
 ```
