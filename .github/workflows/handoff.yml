@@ -1,0 +1,100 @@
+# Creates the tickets that pass work between Daniel, Simone and Ivan.
+name: Handoff
+
+on:
+  pull_request:
+    branches: [dev]
+    types: [opened, reopened, ready_for_review, synchronize, closed]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: handoff-${{ github.event.pull_request.number }}
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+  PR: ${{ github.event.pull_request.number }}
+  TITLE: ${{ github.event.pull_request.title }}
+  AUTHOR: ${{ github.event.pull_request.user.login }}
+
+jobs:
+  conflict-check:
+    if: github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Comment on ownership and overlaps
+        run: |
+          marker='<!-- conflict-check -->'
+          { echo "$marker"; bash team/check.sh --pr "$PR"; } > comment.md
+          id=$(gh api "repos/$GH_REPO/issues/$PR/comments" --paginate \
+            --jq ".[] | select(.body | startswith(\"$marker\")) | .id" | head -n 1)
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$GH_REPO/issues/comments/$id" -F body=@comment.md > /dev/null
+          else
+            gh pr comment "$PR" --body-file comment.md
+          fi
+
+  qa-ticket:
+    if: >-
+      contains(fromJSON('["opened","reopened","ready_for_review"]'), github.event.action)
+      && !github.event.pull_request.draft
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && github.event.pull_request.head.ref != 'main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create Ivan's QA ticket
+        run: |
+          existing=$(gh issue list --label qa --state open --limit 200 --json title \
+            --jq "[.[] | select(.title | endswith(\"(PR #$PR)\"))] | length")
+          if [ "$existing" != 0 ]; then echo "Ticket already open"; exit 0; fi
+          gh label create qa --color 5319e7 --description "Testing by Ivan" --force
+          cat > body.md <<EOF
+          PR #$PR by @$AUTHOR is ready for testing. Read its "What Ivan should test" section first.
+
+          Tick what applies. Write "not needed" next to the rest.
+
+          **API and backend**
+          - [ ] Tested in Swagger or Postman, not only through the UI
+          - [ ] Bad input, no login and wrong role are refused
+          - [ ] Data in PostgreSQL is correct
+          - [ ] Unit tests added or updated, and \`./mvnw test\` passes
+
+          **Frontend**
+          - [ ] Works on desktop and phone width
+          - [ ] Loading, empty and error states work
+          - [ ] Tests added or updated, and \`npm test\` passes
+
+          **Security**
+          - [ ] Cannot see or change another user's quiz or team
+          - [ ] No secrets or personal data exposed
+
+          **Result:** Pass / Fail
+          If it fails, open a *QA defect* ticket for the owner and link it here.
+          EOF
+          gh issue create --title "[QA] $TITLE (PR #$PR)" --label qa --assignee delumen-ivan --body-file body.md
+
+  frontend-ticket:
+    if: >-
+      github.event.action == 'closed' && github.event.pull_request.merged
+      && contains(github.event.pull_request.labels.*.name, 'needs-frontend')
+      && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create Simone's frontend ticket
+        run: |
+          gh label create frontend --color 1d76db --description "Work for Simone" --force
+          cat > body.md <<EOF
+          The backend for this is merged into \`dev\` in PR #$PR by @$AUTHOR.
+
+          1. Update your copy: \`git fetch && git switch -c fe/<this ticket>-<name> origin/dev\`
+          2. Read the "API or database changes" section of the PR and try the endpoints in Swagger
+          3. Build the UI and open a PR to \`dev\`
+
+          If an endpoint is missing or wrong, open a ticket for Daniel.
+          EOF
+          gh issue create --title "[Frontend] UI for: $TITLE (PR #$PR)" --label frontend --assignee reyes-simonejake --body-file body.md
