@@ -18,6 +18,7 @@ Skills are instructions written by other people. Read what you install.
 
 **Simone**
 ```bash
+npx skills add nextlevelbuilder/ui-ux-pro-max-skill --skill ui-ux-pro-max -g
 npx skills add anthropics/skills --skill frontend-design -g
 npx skills add giuseppe-trisciuoglio/developer-kit --skill react-patterns -g
 npx skills add DeckardGer/tanstack-agent-skills --skill tanstack-query-best-practices -g

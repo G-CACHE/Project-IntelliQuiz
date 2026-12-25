@@ -38,7 +38,7 @@ flowchart LR
 
 1. **Ticket first.** Every change starts from a GitHub issue assigned to its owner. New features need client approval first.
 2. **Backend first.** Daniel branches from `dev`, builds the API, and opens a PR to `dev`. The PR lists every endpoint added or changed.
-3. **Ticket to Simone.** If the change needs UI, Daniel adds the label `needs-frontend`. When the PR merges, a ticket for Simone is created automatically. UI-only work starts at step 4.
+3. **Ticket to Simone.** If the change needs UI, Daniel adds the label `needs-frontend`. When the PR merges, a ticket for Simone is created automatically. If the label was forgotten, add it to the merged PR and the ticket is still created. UI-only work starts at step 4.
 4. **Frontend.** Simone branches from the updated `dev`, builds the UI, and opens a PR to `dev`.
 5. **Ticket to Ivan.** Every PR to `dev` automatically creates a QA ticket for Ivan, so he can prepare before it merges.
 6. **Testing.** Ivan branches `qa/vX.Y.Z` from `dev`. That freezes what will be released: work merged to `dev` later waits for the next version. He writes the missing tests and completes the QA checklist.

@@ -4,7 +4,7 @@ name: Handoff
 on:
   pull_request:
     branches: [dev]
-    types: [opened, reopened, ready_for_review, synchronize, closed]
+    types: [opened, reopened, ready_for_review, synchronize, closed, labeled]
 
 permissions:
   contents: read
@@ -23,7 +23,9 @@ env:
 
 jobs:
   conflict-check:
-    if: github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository
+    if: >-
+      !contains(fromJSON('["closed","labeled"]'), github.event.action)
+      && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -80,13 +82,18 @@ jobs:
 
   frontend-ticket:
     if: >-
-      github.event.action == 'closed' && github.event.pull_request.merged
+      contains(fromJSON('["closed","labeled"]'), github.event.action)
+      && github.event.pull_request.merged
       && contains(github.event.pull_request.labels.*.name, 'needs-frontend')
       && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
       - name: Create Simone's frontend ticket
         run: |
+          # Also runs when a label is added after merging, so never create a second ticket.
+          existing=$(gh issue list --label frontend --state all --limit 1000 --json title \
+            --jq "[.[] | select((.title | startswith(\"[Frontend] UI for:\")) and (.title | endswith(\"(PR #$PR)\")))] | length")
+          if [ "$existing" != 0 ]; then echo "Ticket already exists"; exit 0; fi
           gh label create frontend --color 1d76db --description "Work for Simone" --force
           cat > body.md <<EOF
           The backend for this is merged into \`dev\` in PR #$PR by @$AUTHOR.

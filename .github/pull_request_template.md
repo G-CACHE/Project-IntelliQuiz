@@ -16,6 +16,7 @@
 
 
 ## What Ivan should test
+<!-- Page or endpoint, role to sign in with, steps, expected result. Also say what you did NOT test. -->
 
 
 ## Checklist
