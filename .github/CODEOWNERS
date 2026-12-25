@@ -1,0 +1,14 @@
+# The last matching line wins.
+*                                   @reyes-simonejake @danielvictorioso @delumen-ivan
+/frontend/                          @reyes-simonejake
+/backend/                           @danielvictorioso
+/database/                          @danielvictorioso
+/script/                            @danielvictorioso
+/IntelliQuizzPackage/               @danielvictorioso
+/docker-compose*.yml                @danielvictorioso
+/docker_automation.py               @danielvictorioso
+/rebuild_*.ps1                      @danielvictorioso
+# Tests belong to QA
+/backend/src/test/                  @delumen-ivan
+/frontend/**/__tests__/             @delumen-ivan
+/database/test_*.py                 @delumen-ivan

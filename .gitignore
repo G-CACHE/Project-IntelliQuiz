@@ -77,3 +77,9 @@ generate-bcrypt.sh
 # IntelliQuizzPackage
 IntelliQuizzPackage/images/*.tar.gz
 IntelliQuizzPackage/output/
+
+# Database dumps made by the backup feature
+backend/backups/
+
+# Browser test output
+.playwright-mcp/
